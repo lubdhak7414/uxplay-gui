@@ -1,0 +1,60 @@
+"""Entry point: QApplication setup and the platform-theme decisions.
+
+PLAN.md S:1.4 — detect an active platform theme *after* constructing
+QApplication (never from QT_QPA_PLATFORMTHEME, which is unset on a default
+KDE Plasma session yet Breeze still resolves). No `setStyle("Fusion")`
+call: it was measured to be a no-op on Plasma and fusion is already the
+default elsewhere.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from uxplay_gui.singleinstance import SingleInstanceGuard
+from uxplay_gui.ui.icons import init_icon_fallback
+from uxplay_gui.ui.main_window import MainWindow
+
+
+def main() -> int:
+    if "--diagnostics" in sys.argv:
+        return _print_diagnostics()
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("UxPlay")
+    app.setDesktopFileName("uxplay-gui")
+    app.setQuitOnLastWindowClosed(True)
+
+    init_icon_fallback()
+
+    guard = SingleInstanceGuard()
+    window = MainWindow()
+    if not guard.try_acquire():
+        guard.ping_existing()
+        return 0
+    def _raise_window() -> None:
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    guard.raiseRequested.connect(_raise_window)
+
+    window.show()
+    return app.exec()
+
+
+def _print_diagnostics() -> int:
+    from uxplay_gui.diagnostics import collect_environment, format_diagnostics
+    from uxplay_gui.supervisor import find_stdbuf_bin, find_uxplay_bin
+
+    env = collect_environment()
+    env["uxplay_bin"] = find_uxplay_bin() or "<not found>"
+    env["stdbuf_bin"] = find_stdbuf_bin() or "<not found>"
+    print(format_diagnostics(env, "(rc file not read outside the GUI)"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

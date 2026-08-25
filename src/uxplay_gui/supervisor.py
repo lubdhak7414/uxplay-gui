@@ -1,0 +1,135 @@
+"""Process lifecycle for the supervised `uxplay` child.
+
+This is the one module in the project allowed to import Qt outside `ui/` —
+it wraps QProcess directly (SPEC.md S:2.5). Everything it decides about
+*what a line means* is delegated to classifier.py, which stays Qt-free.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QProcess, Signal
+
+UXPLAY_BIN_NAME = "uxplay"
+STDBUF_BIN_NAME = "stdbuf"
+TERMINATE_TIMEOUT_MS = 3000
+
+
+def find_uxplay_bin() -> str | None:
+    return shutil.which(UXPLAY_BIN_NAME)
+
+
+def find_stdbuf_bin() -> str | None:
+    return shutil.which(STDBUF_BIN_NAME)
+
+
+def _runtime_dir() -> Path:
+    raw = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(raw) if raw else Path("/tmp")
+
+
+def pidfile_path() -> Path:
+    return _runtime_dir() / "uxplay-gui.pid"
+
+
+def find_stale_uxplay_pid() -> int | None:
+    """Return a stale child pid left behind by a killed GUI, or None.
+
+    QProcess.setChildProcessModifier does not exist in PySide6, so there is
+    no PR_SET_PDEATHSIG available (PLAN.md S:1.12/2.2) — a SIGKILLed GUI
+    leaves `uxplay` running and holding its ports. This is how the next
+    launch notices.
+    """
+    path = pidfile_path()
+    if not path.exists():
+        return None
+    try:
+        pid = int(path.read_text().strip())
+    except (ValueError, OSError):
+        return None
+    comm_path = Path(f"/proc/{pid}/comm")
+    try:
+        comm = comm_path.read_text().strip()
+    except OSError:
+        return None
+    if comm != UXPLAY_BIN_NAME:
+        return None
+    return pid
+
+
+def write_pidfile(pid: int) -> None:
+    pidfile_path().write_text(str(pid))
+
+
+def remove_pidfile() -> None:
+    pidfile_path().unlink(missing_ok=True)
+
+
+class Supervisor(QObject):
+    """Owns the one supervised `uxplay` QProcess."""
+
+    lineReceived = Signal(str)
+    finished = Signal()
+    startFailed = Signal(str)
+
+    def __init__(self, uxplay_bin: str, stdbuf_bin: str, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._uxplay_bin = uxplay_bin
+        self._stdbuf_bin = stdbuf_bin
+        self._proc = QProcess(self)
+        self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        env = self._proc.processEnvironment()
+        env.insert("UXPLAYRC", "")
+        self._proc.setProcessEnvironment(env)
+        self._proc.readyReadStandardOutput.connect(self._drain)
+        self._proc.started.connect(self._on_started)
+        self._proc.finished.connect(self._on_finished)
+        self._proc.errorOccurred.connect(self._on_error)
+        self._buffer = ""
+
+    def _on_started(self) -> None:
+        write_pidfile(self.pid())
+
+    def start(self, rc_path: str) -> None:
+        self._proc.setProgram(self._stdbuf_bin)
+        self._proc.setArguments(["-oL", self._uxplay_bin, "-rc", rc_path])
+        self._proc.start()
+
+    def stop(self) -> None:
+        if self._proc.state() == QProcess.ProcessState.NotRunning:
+            return
+        self._proc.terminate()
+        if not self._proc.waitForFinished(TERMINATE_TIMEOUT_MS):
+            self._proc.kill()
+            self._proc.waitForFinished(TERMINATE_TIMEOUT_MS)
+
+    def is_running(self) -> bool:
+        return self._proc.state() != QProcess.ProcessState.NotRunning
+
+    def pid(self) -> int:
+        return int(self._proc.processId())
+
+    def _drain(self) -> None:
+        chunk = bytes(self._proc.readAllStandardOutput().data()).decode(
+            "utf-8", errors="replace"
+        )
+        self._buffer += chunk
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            self.lineReceived.emit(line)
+
+    def _on_finished(self) -> None:
+        if self._buffer:
+            self.lineReceived.emit(self._buffer)
+            self._buffer = ""
+        remove_pidfile()
+        self.finished.emit()
+
+    def _on_error(self, error: QProcess.ProcessError) -> None:
+        if error == QProcess.ProcessError.FailedToStart:
+            self.startFailed.emit(
+                f"Could not start {self._stdbuf_bin!r} / {self._uxplay_bin!r}"
+            )

@@ -1,0 +1,43 @@
+[project]
+name = "uxplay-gui"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Safwan Usaid Lubdhak", email = "lubdhak98@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "pyside6>=6.11.2",
+]
+
+[project.scripts]
+uxplay-gui = "uxplay_gui.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uxplay_gui"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.165.10",
+    "mypy>=2.3.1",
+    "pytest>=9.1.1",
+    "pytest-qt>=4.5.0",
+    "ruff>=0.16.4",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: needs the real uxplay binary; skipped when it's absent",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+python_version = "3.14"
+warn_unused_ignores = true
