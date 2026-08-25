@@ -30,10 +30,12 @@ def main() -> int:
     init_icon_fallback()
 
     guard = SingleInstanceGuard()
-    window = MainWindow()
     if not guard.try_acquire():
         guard.ping_existing()
         return 0
+
+    window = MainWindow()
+
     def _raise_window() -> None:
         window.show()
         window.raise_()
