@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from uxplay_gui import paths
 from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
+from uxplay_gui.onboarding import Blocker, check_all
 from uxplay_gui.options import (
     AUDIO_SINK_CANDIDATES,
     NO_AUDIO,
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
 
+        root.addWidget(self._build_onboarding_banner())
         root.addLayout(self._build_top_row())
         root.addLayout(self._build_form())
         root.addWidget(self._build_status_area())
@@ -76,9 +78,62 @@ class MainWindow(QMainWindow):
 
         self._load_settings()
         self._refresh_start_button_availability()
+        self._refresh_onboarding_banner()
         self._check_stale_process()
 
     # -- construction -----------------------------------------------------
+
+    def _build_onboarding_banner(self) -> QWidget:
+        self.onboarding_box = QWidget()
+        self.onboarding_layout = QVBoxLayout(self.onboarding_box)
+        self.onboarding_layout.setContentsMargins(0, 0, 0, 8)
+        self.onboarding_box.hide()
+        return self.onboarding_box
+
+    def _refresh_onboarding_banner(self) -> None:
+        """Detection only, per the project's onboarding policy: this app
+        never runs sudo, toggles a firewall, or starts/stops avahi itself —
+        it only ever surfaces a copy-pasteable command for the user to run.
+        """
+        while self.onboarding_layout.count():
+            item = self.onboarding_layout.takeAt(0)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        blockers = check_all()
+        if not blockers:
+            self.onboarding_box.hide()
+            return
+
+        for blocker in blockers:
+            self.onboarding_layout.addWidget(self._build_blocker_row(blocker))
+
+        dismiss_row = QHBoxLayout()
+        dismiss_button = QPushButton("Dismiss")
+        dismiss_button.clicked.connect(self.onboarding_box.hide)
+        dismiss_row.addStretch(1)
+        dismiss_row.addWidget(dismiss_button)
+        self.onboarding_layout.addLayout(dismiss_row)
+
+        self.onboarding_box.show()
+
+    def _build_blocker_row(self, blocker: Blocker) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(4, 4, 4, 4)
+        text = QLabel(f"<b>{blocker.title}</b><br>{blocker.detail}")
+        text.setWordWrap(True)
+        layout.addWidget(text, stretch=1)
+        if blocker.command:
+            copy_button = QPushButton("Copy command")
+            copy_button.clicked.connect(
+                lambda _checked=False, cmd=blocker.command: QApplication.clipboard().setText(cmd)
+            )
+            layout.addWidget(copy_button)
+        return row
 
     def _build_top_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
