@@ -11,16 +11,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
-from uxplay_gui.options import VIDEO_SINK_CANDIDATES, available_sinks
-
-H264_DECODER_CANDIDATES = (
-    "avdec_h264",
-    "vaapih264dec",
-    "nvh264dec",
-    "v4l2h264dec",
-    "openh264dec",
-    "vulkanh264dec",
-)
+from uxplay_gui.probe import H264_DECODER_CANDIDATES, VIDEO_SINK_CANDIDATES, available
 
 FIREWALL_HINT_COMMAND = (
     "sudo ufw allow 35000:35002/tcp && "
@@ -59,8 +50,8 @@ def check_stdbuf_binary() -> Blocker | None:
 
 def check_video_decode() -> Blocker | None:
     """No usable video sink AND no h264 decoder means mirroring can't work."""
-    sinks = available_sinks(VIDEO_SINK_CANDIDATES)
-    decoders = available_sinks(H264_DECODER_CANDIDATES)
+    sinks = available(VIDEO_SINK_CANDIDATES)
+    decoders = available(H264_DECODER_CANDIDATES)
     if sinks and decoders:
         return None
     if shutil.which("gst-inspect-1.0") is None:

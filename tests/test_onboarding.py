@@ -30,13 +30,13 @@ def test_check_stdbuf_binary_missing_gives_command() -> None:
 
 
 def test_check_video_decode_ok_when_sink_and_decoder_present() -> None:
-    with patch("uxplay_gui.onboarding.available_sinks", return_value=["autovideosink"]):
+    with patch("uxplay_gui.onboarding.available", return_value=["autovideosink"]):
         assert check_video_decode() is None
 
 
 def test_check_video_decode_blocks_when_nothing_available() -> None:
     with (
-        patch("uxplay_gui.onboarding.available_sinks", return_value=[]),
+        patch("uxplay_gui.onboarding.available", return_value=[]),
         patch("shutil.which", return_value="/usr/bin/gst-inspect-1.0"),
     ):
         blocker = check_video_decode()
@@ -46,7 +46,7 @@ def test_check_video_decode_blocks_when_nothing_available() -> None:
 
 def test_check_video_decode_blocks_when_gstreamer_missing() -> None:
     with (
-        patch("uxplay_gui.onboarding.available_sinks", return_value=[]),
+        patch("uxplay_gui.onboarding.available", return_value=[]),
         patch("shutil.which", return_value=None),
     ):
         blocker = check_video_decode()

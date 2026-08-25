@@ -6,11 +6,14 @@ the installed 1.73.6 binary, per SPEC.md S:8.2's stated preference.
 
 from __future__ import annotations
 
+import shutil
+import stat
 from pathlib import Path
 
 import pytest
 
-from uxplay_gui.helpdoc import Arity, is_plausible, merge_arity, parse
+from uxplay_gui import _cache
+from uxplay_gui.helpdoc import Arity, is_plausible, merge_arity, parse, run_and_parse
 
 FIXTURE_1_73_6 = (
     Path(__file__).parent / "fixtures" / "help" / "uxplay-1.73.6.txt"
@@ -127,3 +130,65 @@ def test_is_plausible_rejects_missing_sanity_flags() -> None:
     options = parse(text)
     assert len(options) >= 20
     assert is_plausible(options) is False
+
+
+def _make_fake_uxplay(path: Path, help_text: str) -> str:
+    script = path / "fake-uxplay.sh"
+    script.write_text(f"#!/bin/sh\ncat <<'EOF'\n{help_text}\nEOF\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return str(script)
+
+
+def test_run_and_parse_caches_and_a_binary_content_change_busts_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(_cache, "cache_dir", lambda: tmp_path / "cache")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = _make_fake_uxplay(bin_dir, FIXTURE_1_73_6)
+
+    first = run_and_parse(fake)
+    assert is_plausible(first)
+
+    # Rewrite the script with different (still plausible) content but keep
+    # the exact same size -- a size-only cache key would wrongly hit here,
+    # but mtime advances so this must still bust the cache.
+    import time
+
+    time.sleep(0.01)
+    other_text = FIXTURE_1_73_6.replace("-nh ", "-NH ")
+    fake_path = Path(fake)
+    fake_path.write_text(f"#!/bin/sh\ncat <<'EOF'\n{other_text}\nEOF\n")
+    fake_path.chmod(fake_path.stat().st_mode | stat.S_IEXEC)
+
+    second = run_and_parse(fake)
+    by_flag = {o.flag: o for o in second}
+    assert "NH" in by_flag  # picked up the rewritten script, not the cache
+
+
+def test_run_and_parse_recovers_from_a_corrupt_cache_file(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(_cache, "cache_dir", lambda: tmp_path / "cache")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = _make_fake_uxplay(bin_dir, FIXTURE_1_73_6)
+
+    import os
+
+    st = os.stat(fake)
+    cache_path = tmp_path / "cache" / f"helpdoc-{st.st_mtime_ns}-{st.st_size}.json"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text("{not valid json at all")
+
+    options = run_and_parse(fake)
+    assert is_plausible(options)
+
+
+def test_run_and_parse_missing_binary_returns_empty_list() -> None:
+    assert run_and_parse("/no/such/binary/anywhere") == []
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("uxplay") is None, reason="uxplay binary not installed")
+def test_run_and_parse_against_the_real_binary() -> None:
+    options = run_and_parse(shutil.which("uxplay"))
+    assert is_plausible(options)

@@ -8,10 +8,13 @@ empty list rather than raising, and the caller enters degraded mode.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
+
+from uxplay_gui import _cache
 
 FIELD_WIDTH = 10
 _FLAG_RE = re.compile(r"^-([A-Za-z0-9]+)")
@@ -125,9 +128,50 @@ def is_plausible(options: list[OptionSpec]) -> bool:
     return all(f in flags for f in _SANITY_FLAGS)
 
 
+def _options_to_cache(options: list[OptionSpec]) -> list[dict[str, object]]:
+    return [
+        {
+            "flag": o.flag,
+            "description": o.description,
+            "arity": o.arity.value,
+            "enum_values": list(o.enum_values),
+        }
+        for o in options
+    ]
+
+
+def _options_from_cache(cached: object) -> list[OptionSpec] | None:
+    if not isinstance(cached, list):
+        return None
+    try:
+        return [
+            OptionSpec(o["flag"], o["description"], Arity(o["arity"]), tuple(o["enum_values"]))
+            for o in cached
+        ]
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _binary_cache_key(uxplay_bin: str) -> str | None:
+    """PLAN.md S:1.8 — key on mtime+size, not `uxplay -v`'s version string,
+    since a locally patched build can carry the same version string."""
+    try:
+        st = os.stat(uxplay_bin)
+    except OSError:
+        return None
+    return f"{st.st_mtime_ns}-{st.st_size}"
+
+
 def run_and_parse(uxplay_bin: str) -> list[OptionSpec]:
     """Run `uxplay -h`, parse it, and fail safe to [] on any problem at all
     (missing binary, timeout, unparseable output, or an implausible parse)."""
+    key = _binary_cache_key(uxplay_bin)
+    cache_path = _cache.cache_dir() / f"helpdoc-{key}.json" if key else None
+    if cache_path is not None:
+        cached_options = _options_from_cache(_cache.read(cache_path))
+        if cached_options is not None and is_plausible(cached_options):
+            return cached_options
+
     try:
         proc = subprocess.run(
             [uxplay_bin, "-h"], capture_output=True, text=True, timeout=10, check=False
@@ -137,6 +181,8 @@ def run_and_parse(uxplay_bin: str) -> list[OptionSpec]:
     options = parse(proc.stdout)
     if not is_plausible(options):
         return []
+    if cache_path is not None:
+        _cache.write(cache_path, _options_to_cache(options))
     return options
 
 

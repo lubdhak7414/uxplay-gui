@@ -7,28 +7,20 @@ from uxplay_gui.options import (
     build_options,
 )
 
-_FAKE_GST_INSPECT = (
-    "GstPipeline:  autovideosink: Auto video sink\n"
-    "GstPipeline:  waylandsink: Wayland video sink\n"
-    "GstPipeline:  pulsesink: Pulseaudio sink\n"
-    "not a colon line at all\n"
-)
+# available_sinks is now probe.available (cached, mtime-aware, MIME-filtered)
+# re-exported under its original name -- its own behavior is covered by
+# tests/test_probe.py against a real gst-inspect-1.0 capture. These tests
+# just confirm the re-export points at the real thing.
 
 
-def test_available_sinks_filters_to_installed() -> None:
-    result = available_sinks(VIDEO_SINK_CANDIDATES, _FAKE_GST_INSPECT)
-    assert result == ["autovideosink", "waylandsink"]
+def test_available_sinks_is_the_real_probe_and_offers_installed_sinks() -> None:
+    result = available_sinks(VIDEO_SINK_CANDIDATES)
+    assert "autovideosink" in result
 
 
-def test_available_sinks_excludes_uninstalled() -> None:
-    result = available_sinks(AUDIO_SINK_CANDIDATES, _FAKE_GST_INSPECT)
-    assert "alsasink" not in result
-    assert "pulsesink" in result
-
-
-def test_available_sinks_falls_back_to_all_when_probe_empty() -> None:
-    result = available_sinks(VIDEO_SINK_CANDIDATES, "")
-    assert result == list(VIDEO_SINK_CANDIDATES)
+def test_available_sinks_never_offers_a_non_candidate() -> None:
+    result = available_sinks(AUDIO_SINK_CANDIDATES)
+    assert set(result) <= set(AUDIO_SINK_CANDIDATES)
 
 
 def test_build_options_basic() -> None:

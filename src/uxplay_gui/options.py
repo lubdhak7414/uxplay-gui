@@ -1,72 +1,29 @@
 """Phase 0's six hardcoded simple-page options.
 
-No Qt import. Static tuples per PLAN.md Phase 0 step 3 — no `-h` parser and
-no full probe yet, just the documented candidate sink lists filtered
-against a single `gst-inspect-1.0` presence check so the combo boxes never
-offer an element that is not installed (measured absent: `gtksink`,
-`vaapisink`, despite both being in UxPlay's own help text).
+No Qt import. Sink candidates and the installed-elements probe now live in
+probe.py (Phase 1's properly-built version, cached and mtime-aware); this
+module re-exports them under their original names so callers are
+unaffected, and keeps only what is genuinely Phase-0-specific: the
+six-flag rc-option builder.
 """
 
 from __future__ import annotations
 
-import subprocess
-from functools import lru_cache
-
+from uxplay_gui.probe import AUDIO_SINK_CANDIDATES, VIDEO_SINK_CANDIDATES
+from uxplay_gui.probe import available as available_sinks
 from uxplay_gui.rcfile import Option
 
-# Documented candidates (SPEC.md S:2.4, PLAN.md S:1.8) — presence on this
-# machine is checked at runtime, never assumed.
-VIDEO_SINK_CANDIDATES = (
-    "autovideosink",
-    "waylandsink",
-    "glimagesink",
-    "ximagesink",
-    "xvimagesink",
-    "kmssink",
-    "fbdevsink",
-    "fakevideosink",
-)
-AUDIO_SINK_CANDIDATES = (
-    "pulsesink",
-    "alsasink",
-    "pipewiresink",
-    "jackaudiosink",
-    "osssink",
-    "oss4sink",
-)
+__all__ = [
+    "AUDIO_SINK_CANDIDATES",
+    "NO_AUDIO",
+    "NO_VIDEO",
+    "VIDEO_SINK_CANDIDATES",
+    "available_sinks",
+    "build_options",
+]
 
 NO_VIDEO = "No video (audio only)"
 NO_AUDIO = "No audio"
-
-
-def _extract_element_names(gst_inspect_output: str) -> set[str]:
-    return {
-        line.split(":")[1].strip()
-        for line in gst_inspect_output.splitlines()
-        if line.count(":") >= 2
-    }
-
-
-@lru_cache(maxsize=1)
-def _gst_inspect_output() -> str:
-    try:
-        proc = subprocess.run(
-            ["gst-inspect-1.0"], capture_output=True, text=True, timeout=10, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    return proc.stdout
-
-
-def available_sinks(candidates: tuple[str, ...], gst_inspect_output: str | None = None) -> list[str]:
-    """Filter a candidate list down to elements actually installed."""
-    output = _gst_inspect_output() if gst_inspect_output is None else gst_inspect_output
-    if not output:
-        # gst-inspect-1.0 missing or failed: offer everything and let
-        # UxPlay's own error, if any, be the signal — never block the UI.
-        return list(candidates)
-    names = _extract_element_names(output)
-    return [c for c in candidates if c in names]
 
 
 def build_options(
