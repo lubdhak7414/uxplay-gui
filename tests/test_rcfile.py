@@ -59,16 +59,24 @@ def _read_value(flag: str, value: str) -> str:
 
 # printable text, excluding characters that make a value unrepresentable or
 # that this strategy cannot round-trip through the fake tokenizer above:
-# tabs, non-ASCII whitespace, and having both quote characters present.
+# tabs, non-ASCII whitespace, both quote characters present, and a value
+# needing quotes that ends in a backslash (which would swallow the closing
+# quote UxPlay's parser never removes).
+def _representable(v: str) -> bool:
+    if any(ch in _NON_ASCII_WHITESPACE for ch in v):
+        return False
+    if '"' in v and "'" in v:
+        return False
+    needs_quoting = " " in v or '"' in v or "'" in v
+    return not (needs_quoting and v.endswith("\\"))
+
+
 _safe_text = st.text(
     alphabet=st.characters(
         blacklist_categories=("Cc", "Cs"), blacklist_characters="\t"
     ),
     max_size=40,
-).filter(
-    lambda v: not any(ch in _NON_ASCII_WHITESPACE for ch in v)
-    and not ('"' in v and "'" in v)
-)
+).filter(_representable)
 
 
 @given(_safe_text)
@@ -97,6 +105,24 @@ def test_roundtrip_explicit(value: str) -> None:
 def test_unrepresentable_both_quotes() -> None:
     with pytest.raises(UnrepresentableValue):
         format_item("x", "he said \"it's fine\"", required=False)
+
+
+def test_unrepresentable_trailing_backslash_needing_quotes() -> None:
+    # Found by the round-trip property test: quoting '"\\' as '"\'' leaves
+    # a backslash directly before the closing quote. UxPlay's parser only
+    # honours a closing quote when the preceding character isn't a
+    # backslash, and it never strips backslashes, so the added closing
+    # quote itself gets swallowed into the value instead of terminating it.
+    with pytest.raises(UnrepresentableValue):
+        format_item("x", 'a value with a space and trailing\\', required=False)
+    with pytest.raises(UnrepresentableValue):
+        format_item("x", '"\\', required=False)
+
+
+def test_trailing_backslash_without_quoting_need_is_fine() -> None:
+    # No space or quote in the value, so it is emitted unquoted and the
+    # backslash is just an ordinary trailing character.
+    assert format_item("x", "no-spaces-trailing\\", required=False) == "x no-spaces-trailing\\"
 
 
 def test_tab_rejected() -> None:

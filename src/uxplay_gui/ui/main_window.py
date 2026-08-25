@@ -274,6 +274,8 @@ class MainWindow(QMainWindow):
     def _start(self) -> None:
         self._save_settings()
         assert self._uxplay_bin and self._stdbuf_bin
+        if self._supervisor is not None:
+            self._supervisor.deleteLater()
         options = build_options(
             name=self.name_edit.text() or socket.gethostname(),
             add_hostname=self.hostname_check.isChecked(),

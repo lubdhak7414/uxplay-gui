@@ -70,6 +70,16 @@ def format_item(flag: str, value: str, required: bool) -> str | None:
         return flag
     if " " not in value and '"' not in value and "'" not in value:
         return f"{flag} {value}"
+    if value.endswith("\\"):
+        # A quoted item's closing quote is only honoured if the preceding
+        # character isn't a backslash (and the backslash is never removed).
+        # A value ending in one makes the closing quote we would add look
+        # escaped, so the item runs on past where it should end.
+        raise UnrepresentableValue(
+            f"-{flag}: value needs quoting (contains a space or quote) but "
+            f"ends in a backslash, which would swallow the closing quote: "
+            f"{value!r}"
+        )
     if '"' not in value:
         return f'{flag} "{value}"'
     if "'" not in value:
