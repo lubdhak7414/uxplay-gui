@@ -81,7 +81,11 @@ class Supervisor(QObject):
         self._stdbuf_bin = stdbuf_bin
         self._proc = QProcess(self)
         self._proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        env = self._proc.processEnvironment()
+        # Inherit the full system environment (XDG_RUNTIME_DIR, WAYLAND_DISPLAY, DISPLAY, GST_* etc.)
+        # QProcess starts with an empty environment by default; systemEnvironment() copies the parent's env.
+        from PySide6.QtCore import QProcessEnvironment
+
+        env = QProcessEnvironment.systemEnvironment()
         env.insert("UXPLAYRC", "")
         self._proc.setProcessEnvironment(env)
         self._proc.readyReadStandardOutput.connect(self._drain)

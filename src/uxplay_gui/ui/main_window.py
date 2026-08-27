@@ -941,6 +941,10 @@ class MainWindow(QMainWindow):
 
     def _build_rc_options(self) -> tuple[list[Option], tuple[str, ...]]:
         options = advanced_options.build_advanced_options(self._effective_specs, self._model)
+        # Simple by default: when not in experimental mode, don't emit experimental
+        # flags even if they linger in QSettings from an earlier experimental run.
+        if not self._experimental_mode:
+            options = [o for o in options if o.flag not in ("mp4",)]
         raw_lines = self._advanced_page.raw_box.raw_lines()
         return options, raw_lines
 
