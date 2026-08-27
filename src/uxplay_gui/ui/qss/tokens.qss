@@ -1,15 +1,20 @@
-/* tokens.qss — Breeze/Adwaita-aware design tokens.
-   Never hardcode #hex for surfaces: use palette() so KDE dark/light,
-   GNOME Adwaita, Hyprland fallback all stay native. Radius/spacing are
-   the only opinionated values (8dp, matches Breeze 6). */
+/* tokens.qss — modern vibrant tokens. Accent #3584e4 (GNOME/Breeze blue)
+   with palette() fallbacks for native feel. Radius 12dp, spacing 8dp base. */
 
 * {
-    /* fallback font stack — native font still wins via palette */
+    font-family: "Cantarell", "Inter", "Noto Sans", sans-serif;
 }
 
-/* -- Surfaces: let platform palette drive, we only add radius/border -- */
+/* Surfaces: vibrant but still palette-aware */
 QMainWindow, QWidget {
-    /* palette(window) is bridged via Qt; QSS fallback keeps native */
+    /* palette(window) is native; we add modern radius/border via components */
 }
 
-/* Spacing token: 8px base, 4px half, 12px +4, 16px double */
+QMainWindow {
+    background: palette(window);
+}
+
+/* Spacing: 8px base, 6px tight, 12px looser, 16px double — modern airy */
+QWidget {
+    /* ensure crisp text */
+}

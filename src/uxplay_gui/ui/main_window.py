@@ -83,6 +83,10 @@ class MainWindow(QMainWindow):
 
         self._model = OptionModel(self)
         self._load_model_from_settings()
+        self._fix_stale_sinks()
+
+        # Experimental mode — hidden by default, shows Advanced/recording/raw/preview/details
+        self._experimental_mode = bool(self._settings.value("experimental_mode", False))
 
         # Tray state — must exist before _build_simple_page which embeds the checkbox.
         self._tray_controller: object | None = None
@@ -122,6 +126,7 @@ class MainWindow(QMainWindow):
         self._setup_theme_live_update()
         self._setup_tray()
         self._maybe_show_wizard()
+        self._apply_experimental_mode()
 
     # -- construction -----------------------------------------------------
 
@@ -219,6 +224,7 @@ class MainWindow(QMainWindow):
 
     def _build_tabs(self) -> QTabWidget:
         tabs = QTabWidget()
+        self._tabs = tabs  # keep ref for experimental toggle
         tabs.addTab(self._build_simple_page(), "Simple")
         self._advanced_page = AdvancedPage(self._options, self._model)
         tabs.addTab(self._advanced_page, "Advanced")
@@ -338,7 +344,18 @@ class MainWindow(QMainWindow):
         self.record_check, self.record_edit = make_record_row(self._model)
         record_row.addWidget(self.record_check)
         record_row.addWidget(self.record_edit)
-        form.addRow("Recording", record_row)
+        record_row_widget = QWidget()
+        record_row_widget.setLayout(record_row)
+        form.addRow("Recording", record_row_widget)
+        # Keep refs for experimental hide (label + row)
+        # QFormLayout creates a QLabel for the text "Recording" internally; grab it
+        try:
+            item = form.itemAt(form.rowCount() - 1, QFormLayout.ItemRole.LabelRole)
+            self._recording_label = item.widget() if item else None
+            self._recording_row_widget = record_row_widget
+        except Exception:  # noqa: BLE001
+            self._recording_label = None
+            self._recording_row_widget = record_row_widget
 
         return form
 
@@ -389,6 +406,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.firewall_summary_label)
 
         firewall_cmd_row = QWidget()
+        self._firewall_cmd_row = firewall_cmd_row
         firewall_cmd_layout = QHBoxLayout(firewall_cmd_row)
         firewall_cmd_layout.setContentsMargins(0, 0, 0, 0)
         self.firewall_cmd_label = QLabel("")
@@ -407,6 +425,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(firewall_cmd_row)
 
         mdns_row = QWidget()
+        self._mdns_row = mdns_row
         mdns_layout = QHBoxLayout(mdns_row)
         mdns_layout.setContentsMargins(0, 0, 0, 0)
         self.mdns_label = QLabel("")
@@ -702,8 +721,66 @@ class MainWindow(QMainWindow):
             diag_act.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
             diag_act.triggered.connect(self._on_copy_diagnostics_clicked)
             help_menu.addSeparator()
+            # Experimental mode — hidden advanced UI behind a toggle (default off, simple by default)
+            self.experimental_action = help_menu.addAction("Experimental mode")
+            self.experimental_action.setCheckable(True)
+            self.experimental_action.setChecked(self._experimental_mode)
+            self.experimental_action.setToolTip("Show Advanced tab, recording, raw options, and detailed firewall/mDNS commands")
+            self.experimental_action.toggled.connect(self._on_experimental_toggled)
+            help_menu.addSeparator()
             about_act = help_menu.addAction("&About")
             about_act.triggered.connect(self._show_about)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _on_experimental_toggled(self, checked: bool) -> None:
+        self._experimental_mode = bool(checked)
+        self._settings.setValue("experimental_mode", checked)
+        self._apply_experimental_mode()
+
+    def _apply_experimental_mode(self) -> None:
+        try:
+            # Tabs: hide Advanced when not experimental
+            if hasattr(self, "_tabs"):
+                # Advanced is at index 1 if present
+                for i in range(self._tabs.count()):
+                    if self._tabs.tabText(i) == "Advanced":
+                        self._tabs.setTabVisible(i, self._experimental_mode)
+                        break
+                # If we hid Advanced while it was current, switch to Simple
+                if not self._experimental_mode and self._tabs.currentIndex() == 1:
+                    self._tabs.setCurrentIndex(0)
+            # Recording row (and its label)
+            if hasattr(self, "_recording_label") and self._recording_label is not None:
+                self._recording_label.setVisible(self._experimental_mode)
+            if hasattr(self, "_recording_row_widget") and self._recording_row_widget is not None:
+                self._recording_row_widget.setVisible(self._experimental_mode)
+            # Also toggle the individual checkbox/edit for safety
+            if hasattr(self, "record_check"):
+                self.record_check.setVisible(self._experimental_mode)
+                self.record_edit.setVisible(self._experimental_mode)
+            # Status area details (hide monospace commands + copy buttons when not experimental)
+            for attr in ("_firewall_cmd_row", "_mdns_row"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setVisible(self._experimental_mode)
+            # Keep summary visible, but when not experimental hide the detailed mDNS/firewall monospace
+            # (the rows above already hide the whole row, so summary stays)
+            # Advanced page extra UI (if somehow visible, still hide raw/preview when not experimental)
+            if hasattr(self, "_advanced_page"):
+                try:
+                    # Hide filter/preview/raw when not experimental, but keep the page itself via tab visibility
+                    if hasattr(self._advanced_page, "_filter_bar") and self._advanced_page._filter_bar is not None:
+                        fb = self._advanced_page._filter_bar
+                        fb.setVisible(self._experimental_mode)
+                    if hasattr(self._advanced_page, "_preview_bar") and self._advanced_page._preview_bar is not None:
+                        preview = self._advanced_page._preview_bar
+                        # preview is a QWidget stored as object for fail-safe
+                        cast(QWidget, preview).setVisible(self._experimental_mode)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            # Resize to fit new content
+            self.adjustSize()
         except Exception:  # noqa: BLE001, S110
             pass
 
@@ -757,6 +834,69 @@ class MainWindow(QMainWindow):
         for flag, value in flags.items():
             if isinstance(flag, str) and isinstance(value, str):
                 self._model.set(flag, value)
+
+    def _fix_stale_sinks(self) -> None:
+        """If vs/as is stale for the current session (e.g. xvimagesink persisted on Wayland where
+        waylandsink is available, or a sink that is no longer installed), reset to the session's top rank.
+        This prevents the 'Failed to initialize GStreamer video renderer' crash that made Start appear to stop asap.
+        """
+        try:
+            from uxplay_gui.options import AUDIO_SINK_CANDIDATES
+            from uxplay_gui.probe import (
+                VIDEO_SINK_CANDIDATES,
+                available,
+                classify_session,
+                rank_videosinks,
+            )
+
+            # Current session facts
+            vs = self._model.get("vs")
+            as_ = self._model.get("as")
+            # vs: "0" means audio-only, don't touch
+            if vs not in ("", "0"):
+                avail_vs = available(VIDEO_SINK_CANDIDATES)
+                # If persisted vs is not installed at all, reset
+                if avail_vs and vs not in avail_vs:
+                    # Pick session-aware top
+                    try:
+                        kind = classify_session(
+                            platform_name=self._session.qt_qpa_platform or "",
+                            session_type=self._session.session_type,
+                            has_display=self._session.has_display,
+                        )
+                        # Fallback: use QApplication.platformName if qt_qpa_platform empty
+                        if not self._session.qt_qpa_platform:
+                            try:
+                                from PySide6.QtWidgets import QApplication as _QApp
+
+                                app = _QApp.instance()
+                                if app is not None:
+                                    kind = classify_session(
+                                        platform_name=app.platformName(),  # type: ignore[attr-defined]
+                                        session_type=self._session.session_type,
+                                        has_display=self._session.has_display,
+                                    )
+                            except Exception:  # noqa: BLE001, S110
+                                pass
+                        ranked = rank_videosinks(avail_vs, kind)
+                        if ranked:
+                            self._model.set("vs", ranked[0])
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                # On Wayland, xvimagesink is a poor stale choice when waylandsink is available
+                elif vs == "xvimagesink" and self._session.session_type == "wayland":
+                    avail_vs2 = available(VIDEO_SINK_CANDIDATES)
+                    if "waylandsink" in avail_vs2:
+                        self._model.set("vs", "waylandsink")
+                    elif "glimagesink" in avail_vs2:
+                        self._model.set("vs", "glimagesink")
+            if as_ and as_ != "0":
+                avail_as = available(AUDIO_SINK_CANDIDATES)
+                if avail_as and as_ not in avail_as:
+                    # Keep first available audio sink
+                    self._model.set("as", avail_as[0])
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def _save_settings(self) -> None:
         self._settings.setValue("flags_json", json.dumps(self._model.as_dict()))
