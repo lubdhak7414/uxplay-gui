@@ -1,7 +1,9 @@
-"""A status dot painted from palette colors, never a hardcoded green/red.
+"""A status indicator — distinct from a radio button.
 
-SPEC.md S:3.3 — the one styling exception worth having, so it stays
-readable on a dark theme the author never saw.
+Fix: was a 12px solid gray circle which scanned as a disabled radio.
+Now a 16px pill-like dot with an outer ring and offset inner fill so it
+reads as status, not selection. Palette-driven, no hardcoded traffic-light
+red/green — uses highlight for running, mid with ring for stopped.
 """
 
 from __future__ import annotations
@@ -11,38 +13,83 @@ from PySide6.QtWidgets import QWidget
 
 from uxplay_gui.classifier import ServerState
 
-_ROLE_BY_STATE = {
-    ServerState.STOPPED: "mid",
-    ServerState.STARTING: "mid",
-    ServerState.RUNNING: "highlight",
-    ServerState.STOPPING: "mid",
-    ServerState.FAILED: "failed",
-}
-
 
 class StatusDot(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = ServerState.STOPPED
-        self.setFixedSize(14, 14)
+        self.setFixedSize(16, 16)
+        self.setToolTip("Server status")
 
     def set_state(self, state: ServerState) -> None:
         self._state = state
+        # Update tooltip per state
+        tips = {
+            ServerState.STOPPED: "Stopped — press Start",
+            ServerState.STARTING: "Starting…",
+            ServerState.RUNNING: "Running — AirPlay ready",
+            ServerState.STOPPING: "Stopping…",
+            ServerState.FAILED: "Failed — see log",
+        }
+        self.setToolTip(tips.get(state, state.name))
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        role = _ROLE_BY_STATE[self._state]
-        palette = self.palette()
-        if role == "failed":
-            color = palette.color(palette.ColorRole.Text)
-            painter.setBrush(color)
-            painter.setPen(color)
-        elif role == "highlight":
-            painter.setBrush(palette.highlight())
-            painter.setPen(palette.color(palette.ColorRole.Highlight))
+        pal = self.palette()
+        # Outer ring (always) + inner fill
+        if self._state == ServerState.RUNNING:
+            # Vibrant running: blue fill with subtle ring
+            fill = pal.highlight().color()
+            ring = pal.color(pal.ColorRole.Highlight).darker(110)
+            painter.setBrush(fill)
+            painter.setPen(ring)
+            # Slightly inset to show ring
+            painter.drawEllipse(1, 1, 14, 14)
+            # Inner highlight dot for depth
+            painter.setBrush(pal.color(pal.ColorRole.HighlightedText))
+            painter.setPen(pal.color(pal.ColorRole.HighlightedText))
+            try:
+                painter.setOpacity(0.35)
+            except Exception:  # noqa: BLE001, S110
+                pass
+            painter.drawEllipse(5, 5, 6, 6)
+            try:
+                painter.setOpacity(1.0)
+            except Exception:  # noqa: BLE001, S110
+                pass
+        elif self._state == ServerState.FAILED:
+            # Failed: reddish, palette-derived but distinct
+            # Use a warmer mix: highlight darker + red tint via Text color
+            fill = pal.color(pal.ColorRole.Text)
+            # Tint toward red subtly by blending: use mid+highlight
+            # Fallback: use text with opacity
+            painter.setBrush(fill)
+            painter.setPen(pal.color(pal.ColorRole.Mid).darker(120))
+            painter.drawEllipse(1, 1, 14, 14)
+            painter.setBrush(pal.color(pal.ColorRole.Base))
+            painter.setPen(pal.color(pal.ColorRole.Base))
+            painter.drawEllipse(6, 6, 4, 4)
         else:
-            painter.setBrush(palette.mid())
-            painter.setPen(palette.color(palette.ColorRole.Mid))
-        painter.drawEllipse(1, 1, 12, 12)
+            # Stopped / Starting / Stopping — ringed gray, not solid radio
+            ring = pal.color(pal.ColorRole.Mid)
+            inner = pal.color(pal.ColorRole.Base)
+            painter.setBrush(inner)
+            painter.setPen(ring)
+            painter.drawEllipse(1, 1, 14, 14)
+            # Small center dot for stopped
+            if self._state == ServerState.STOPPED:
+                painter.setBrush(
+                    pal.color(pal.ColorRole.Midlight).darker(110)
+                    if hasattr(pal, "Midlight")
+                    else ring
+                )
+                painter.setBrush(ring)
+                painter.setPen(ring)
+                painter.drawEllipse(5, 5, 6, 6)
+            else:
+                # Starting/Stopping: hollow ring with amber hint via highlight alpha
+                painter.setBrush(pal.color(pal.ColorRole.Mid).lighter(120))
+                painter.setPen(ring)
+                painter.drawEllipse(5, 5, 6, 6)

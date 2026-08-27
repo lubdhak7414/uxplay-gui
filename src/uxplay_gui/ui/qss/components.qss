@@ -64,6 +64,22 @@ QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
     border: 1px solid #3584e4;
     background: palette(base);
 }
+/* QSpinBox: ensure up/down buttons aren't clipped at right edge */
+QSpinBox {
+    padding-right: 22px;
+}
+QSpinBox::up-button, QSpinBox::down-button {
+    width: 20px;
+    border: 0px;
+    background: transparent;
+    margin: 1px;
+}
+QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; }
+QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; }
+QSpinBox::up-arrow, QSpinBox::down-arrow {
+    width: 8px;
+    height: 8px;
+}
 QComboBox::drop-down {
     border: 0px;
     width: 28px;
@@ -101,6 +117,7 @@ QGroupBox::title {
     color: #3584e4;
     font-weight: 700;
     font-size: 9pt;
+    background: palette(window);
 }
 
 /* Tabs: modern pill, vibrant selected */
@@ -193,12 +210,18 @@ QToolButton:hover {
     border-color: palette(midlight);
 }
 
-/* Filter bar: modern pill, vibrant focus */
+/* Filter bar: modern pill, vibrant focus — clear button vertically centered */
 QLineEdit#filterEdit {
-    padding-left: 32px;
+    padding: 8px 32px 8px 32px;
     border-radius: 20px;
     border: 1px solid #3584e4;
     background: palette(base);
+}
+/* Ensure clear button area doesn't offset text vertically */
+QLineEdit#filterEdit QToolButton {
+    border: 0px;
+    background: transparent;
+    margin: 0px;
 }
 
 /* Preview bar: modern mono, subtle */

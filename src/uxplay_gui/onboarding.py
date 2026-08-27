@@ -84,7 +84,7 @@ def check_firewall() -> Blocker | None:
         return None
     return Blocker(
         title="A firewall (ufw) is active",
-        detail="If your iPhone can't find this Mac, open the ports uxplay "
+        detail="If your iPhone can't find this PC, open the ports UxPlay "
         'uses. (Tick "Fixed network port" first for the exact port '
         "numbers; this is the default range.)",
         command=FIREWALL_HINT_COMMAND,

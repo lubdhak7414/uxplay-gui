@@ -75,8 +75,8 @@ class _IntroPage(QWizardPage):
         card = QGroupBox("What will be checked")
         card.setObjectName("introCard")
         card.setStyleSheet(
-            "QGroupBox#introCard { border: 1px solid palette(midlight); border-radius: 10px; margin-top: 1.2ex; padding: 8px; }"
-            "QGroupBox#introCard::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; font-weight: 600; }"
+            "QGroupBox#introCard { border: 1px solid palette(midlight); border-radius: 10px; margin-top: 1.2ex; padding: 8px; background: palette(alternate-base); }"
+            "QGroupBox#introCard::title { subcontrol-origin: margin; left: 14px; padding: 0 8px; font-weight: 600; background: palette(window); }"
         )
         card_lay = QVBoxLayout(card)
         card_lay.setContentsMargins(8, 8, 8, 8)
@@ -91,7 +91,7 @@ class _IntroPage(QWizardPage):
         lay.addWidget(card)
 
         tip = QLabel(
-            'Tip: the <b>Advanced</b> page\'s <b>raw-options</b> box is the answer to “please add option X” — '
+            "Tip: the <b>Advanced</b> page's <b>raw-options</b> box is the answer to “please add option X” — "
             "paste any <code>uxplay</code> flag there (without the leading dash) and it still works."
         )
         tip.setWordWrap(True)
@@ -109,12 +109,13 @@ def _check_row(
     ok: bool | None = None,
     copy_text: str | None = None,
 ) -> QWidget:
-    """One preflight row: icon + title/detail + optional Copy button. Palette-aware."""
+    """One preflight row: distinct from editable inputs — flat card, not pill-shaped input."""
     row = QFrame()
-    row.setFrameShape(QFrame.Shape.StyledPanel)
-    # Use palette for border so dark/light both look native; QSS token 10px radius via inline sheet
+    row.setFrameShape(QFrame.Shape.NoFrame)
+    # Flat, not input-like: subtle alternate-base card, no midlight border that mimics QLineEdit
     row.setStyleSheet(
-        "QFrame { border: 1px solid palette(midlight); border-radius: 8px; background: palette(base); }"
+        "QFrame { border: 1px solid transparent; border-radius: 10px; background: palette(alternate-base); }"
+        "QFrame:hover { background: palette(base); border-color: palette(midlight); }"
     )
     row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     lay = QHBoxLayout(row)
@@ -155,7 +156,10 @@ def _check_row(
 
     if copy_text:
         btn = QPushButton("Copy")
-        btn.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        from PySide6.QtGui import QIcon as _QIwiz
+
+        if not _QIwiz.fromTheme("edit-copy").isNull():
+            btn.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
         btn.setToolTip("Copy command to clipboard")
         btn.clicked.connect(lambda _c=False, c=copy_text: QGuiApplication.clipboard().setText(c))
         btn.setFixedHeight(28)
@@ -167,13 +171,18 @@ class _PreflightPage(QWizardPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setTitle("Preflight")
-        self.setSubTitle("Green = ready, red = action needed — all fixes are copy-paste, never auto-run.")
-        # Content is built in initializePage (probes may have changed); keep a scroll area shell
+        self.setSubTitle(
+            "Green = ready, red = action needed — all fixes are copy-paste, never auto-run."
+        )
+        # Content is built in initializePage; scroll only when needed — avoids always-visible scrollbar with 5 items
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setSizeAdjustPolicy(QScrollArea.SizeAdjustPolicy.AdjustToContents)
         self._scroll_content = QWidget()
         self._scroll_layout = QVBoxLayout(self._scroll_content)
         self._scroll_layout.setContentsMargins(12, 12, 12, 12)
@@ -199,7 +208,12 @@ class _PreflightPage(QWizardPage):
         try:
             fw_detail = detect_firewall()
         except Exception:  # noqa: BLE001
-            fw_detail = {"tool": "unknown", "active": "unknown", "detail": "", "command_suggestion": ""}
+            fw_detail = {
+                "tool": "unknown",
+                "active": "unknown",
+                "detail": "",
+                "command_suggestion": "",
+            }
         try:
             mdns_info = detect_mdns()
             mdns_text = mdns_status_text(mdns_info)
@@ -228,7 +242,7 @@ class _PreflightPage(QWizardPage):
         ux_detail = (
             f"<code>{uxplay_bin}</code>"
             if ux_ok
-            else 'Not found — install <code>uxplay ≥1:1.72.1</code> (AUR <code>uxplay-git</code> or package)'
+            else "Not found — install <code>uxplay ≥1:1.72.1</code> (AUR <code>uxplay-git</code> or package)"
         )
         lay.addWidget(_check_row("UxPlay binary", ux_detail, ok=ux_ok))
 
@@ -237,16 +251,20 @@ class _PreflightPage(QWizardPage):
         std_detail = (
             f"<code>{stdbuf_bin}</code> — required so the log pane is live (block-buffered otherwise)"
             if std_ok
-            else 'Missing — install <code>coreutils</code> (provides <code>stdbuf -oL</code>)'
+            else "Missing — install <code>coreutils</code> (provides <code>stdbuf -oL</code>)"
         )
         lay.addWidget(_check_row("stdbuf (coreutils)", std_detail, ok=std_ok))
 
         # Session row
         session_detail = (
             f"<code>{session.session_type}</code> on <code>{desktop_raw}</code>"
-            + (" — Hyprland: will suggest <code>windowrulev2 = float, class:^(uxplay)$</code>" if hypr else "")
-            + f"<br><span style='font-size:9pt'>DISPLAY={os.getenv('DISPLAY','')} "
-            f"XDG_SESSION_TYPE={os.getenv('XDG_SESSION_TYPE','')}</span>"
+            + (
+                " — Hyprland: will suggest <code>windowrulev2 = float, class:^(uxplay)$</code>"
+                if hypr
+                else ""
+            )
+            + f"<br><span style='font-size:9pt'>DISPLAY={os.getenv('DISPLAY', '')} "
+            f"XDG_SESSION_TYPE={os.getenv('XDG_SESSION_TYPE', '')}</span>"
         )
         lay.addWidget(_check_row("Session / compositor", session_detail, ok=True))
 
@@ -305,15 +323,24 @@ class _FinishPage(QWizardPage):
 
         card = QGroupBox("Where to go next")
         card.setStyleSheet(
-            "QGroupBox { border: 1px solid palette(midlight); border-radius: 10px; margin-top: 1.2ex; padding: 8px; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; font-weight: 600; }"
+            "QGroupBox { border: 1px solid palette(midlight); border-radius: 10px; margin-top: 1.2ex; padding: 8px; background: palette(alternate-base); }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 8px; font-weight: 600; background: palette(window); }"
         )
         card_lay = QVBoxLayout(card)
         card_lay.setSpacing(6)
         for title, desc in [
-            ("<b>Simple</b>", "Name, PIN, video/audio sink, Fixed port, <b>Start</b>/<b>Stop</b>, and per-device <b>Allow</b>/<b>Block</b>."),
-            ("<b>Advanced</b>", "Filter at top, collapsible groups (checkbox in title), sticky preview at bottom — shows the exact <code>uxplayrc</code>."),
-            ("<b>Diagnostics</b>", "<b>Help → Copy diagnostics</b> (or <code>--diagnostics</code>) copies a redacted report for issues."),
+            (
+                "<b>Simple</b>",
+                "Name, PIN, video/audio sink, Fixed port, <b>Start</b>/<b>Stop</b>, and per-device <b>Allow</b>/<b>Block</b>.",
+            ),
+            (
+                "<b>Advanced</b>",
+                "Filter at top, collapsible groups (checkbox in title), sticky preview at bottom — shows the exact <code>uxplayrc</code>.",
+            ),
+            (
+                "<b>Diagnostics</b>",
+                "<b>Help → Copy diagnostics</b> (or <code>--diagnostics</code>) copies a redacted report for issues.",
+            ),
         ]:
             row = QWidget()
             hl = QHBoxLayout(row)
@@ -330,12 +357,15 @@ class _FinishPage(QWizardPage):
             card_lay.addWidget(row)
         lay.addWidget(card)
 
-        note = QLabel("The wizard won't show again unless you reopen it from <b>Help → Open wizard…</b>.")
+        note = QLabel(
+            "The wizard won't show again unless you reopen it from <b>Help → Open wizard…</b>."
+        )
         note.setWordWrap(True)
         note.setTextFormat(Qt.TextFormat.RichText)
-        note.setStyleSheet("QLabel { font-size: 9pt; }")
+        note.setStyleSheet("QLabel { font-size: 9pt; color: palette(mid); padding-top: 2px; }")
         lay.addWidget(note)
-        lay.addStretch(1)
+        # No large stretch — keeps page compact, doesn't leave 40% dead gray zone
+        lay.addSpacing(8)
 
 
 class OnboardingWizard(QWizard):
@@ -344,6 +374,14 @@ class OnboardingWizard(QWizard):
         self.setWindowTitle("UxPlay GUI — First run")
         self.setWizardStyle(QWizard.WizardStyle.ModernStyle)
         self.setOption(QWizard.WizardOption.NoBackButtonOnStartPage, True)
+        # Avoid permanent underline mnemonics (B, N, F) — cleaner modern look
+        try:
+            self.setButtonText(QWizard.WizardButton.BackButton, "Back")
+            self.setButtonText(QWizard.WizardButton.NextButton, "Next")
+            self.setButtonText(QWizard.WizardButton.CancelButton, "Cancel")
+            self.setButtonText(QWizard.WizardButton.FinishButton, "Finish")
+        except Exception:  # noqa: BLE001, S110
+            pass
         self.addPage(_IntroPage())
         self.addPage(_PreflightPage())
         self.addPage(_FinishPage())

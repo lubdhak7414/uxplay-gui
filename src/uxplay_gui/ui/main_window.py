@@ -113,9 +113,9 @@ class MainWindow(QMainWindow):
         root.addWidget(self._build_rc_import_banner())
         root.addLayout(self._build_top_row())
         root.addWidget(self._build_tabs(), stretch=1)
-        root.addWidget(self._build_log_area(), stretch=1)
+        root.addWidget(self._build_log_area(), stretch=0)
 
-        self.statusBar().showMessage("Stopped")
+        self.statusBar().showMessage("Ready — press Start")
 
         self._advanced_page.raw_box.set_text(str(self._settings.value("raw_options", "")))
         self._refresh_start_button_availability()
@@ -302,8 +302,12 @@ class MainWindow(QMainWindow):
 
         self.status_dot = StatusDot()
         self.state_label = QLabel("Stopped")
-        # state label slightly muted, stays chip-like via palette(mid) internally; keep as QLabel
-        self.state_label.setStyleSheet("QLabel { padding: 4px 8px; }")
+        # Pill badge, not plain text — avoids duplicating the statusbar "Stopped"
+        self.state_label.setStyleSheet(
+            "QLabel { padding: 4px 10px; border-radius: 10px; "
+            "background: palette(alternate-base); border: 1px solid palette(midlight); "
+            "font-weight: 600; font-size: 9pt; }"
+        )
 
         row.addWidget(self.start_stop_button)
         row.addSpacing(12)
@@ -314,6 +318,11 @@ class MainWindow(QMainWindow):
 
     def _build_form(self) -> QFormLayout:
         form = QFormLayout()
+        # Reduce label→field gap so checkbox and its field feel attached to the label
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self.name_edit = make_name_field(self._model, socket.gethostname())
         form.addRow("Name shown on your iPhone", self.name_edit)
@@ -322,10 +331,13 @@ class MainWindow(QMainWindow):
         form.addRow("", self.hostname_check)
 
         pin_row = QHBoxLayout()
+        pin_row.setSpacing(8)
         self.pin_check, self.pin_edit = make_pin_row(self._model)
         self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{4}")))
+        self.pin_edit.setMaximumWidth(140)
         pin_row.addWidget(self.pin_check)
         pin_row.addWidget(self.pin_edit)
+        pin_row.addStretch(1)
         form.addRow("PIN", pin_row)
 
         self.video_combo = make_video_combo(self._model)
@@ -335,12 +347,18 @@ class MainWindow(QMainWindow):
         form.addRow("Audio output", self.audio_combo)
 
         port_row = QHBoxLayout()
+        port_row.setSpacing(8)
         self.port_check, self.port_spin = make_port_row(self._model, DEFAULT_PORT)
+        # Prevent spinbox arrows clipping against right edge
+        self.port_spin.setMinimumWidth(120)
+        self.port_spin.setMaximumWidth(160)
         port_row.addWidget(self.port_check)
         port_row.addWidget(self.port_spin)
+        port_row.addStretch(1)
         form.addRow("Network port", port_row)
 
         record_row = QHBoxLayout()
+        record_row.setSpacing(8)
         self.record_check, self.record_edit = make_record_row(self._model)
         record_row.addWidget(self.record_check)
         record_row.addWidget(self.record_edit)
@@ -417,12 +435,23 @@ class MainWindow(QMainWindow):
         self.firewall_cmd_label.setStyleSheet("QLabel { font-family: monospace; }")
         firewall_cmd_layout.addWidget(self.firewall_cmd_label, stretch=1)
         self.firewall_copy_button = QPushButton("Copy firewall commands")
-        self.firewall_copy_button.setIcon(
-            icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton)
-        )
+        # Use clipboard icon: themed edit-copy, fallback to file icon (not floppy)
+        _fw_ic = icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon)
+        if not _fw_ic.isNull():
+            self.firewall_copy_button.setIcon(_fw_ic)
         self.firewall_copy_button.clicked.connect(self._on_copy_firewall_clicked)
         firewall_cmd_layout.addWidget(self.firewall_copy_button)
         layout.addWidget(firewall_cmd_row)
+
+        # Separate warning label for raw errors — styled, not raw dump
+        self.firewall_warning_label = QLabel("")
+        self.firewall_warning_label.setWordWrap(True)
+        self.firewall_warning_label.setVisible(False)
+        self.firewall_warning_label.setStyleSheet(
+            "QLabel { color: #9a6700; background: #fff3cd; border: 1px solid #ffe69c; "
+            "border-radius: 8px; padding: 6px 8px; font-size: 9pt; }"
+        )
+        layout.addWidget(self.firewall_warning_label)
 
         mdns_row = QWidget()
         self._mdns_row = mdns_row
@@ -433,7 +462,9 @@ class MainWindow(QMainWindow):
         self.mdns_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         mdns_layout.addWidget(self.mdns_label, stretch=1)
         self.mdns_copy_button = QPushButton("Copy mDNS command")
-        self.mdns_copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        _mdns_ic = icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon)
+        if not _mdns_ic.isNull():
+            self.mdns_copy_button.setIcon(_mdns_ic)
         self.mdns_copy_button.clicked.connect(self._on_copy_mdns_clicked)
         mdns_layout.addWidget(self.mdns_copy_button)
         layout.addWidget(mdns_row)
@@ -472,28 +503,41 @@ class MainWindow(QMainWindow):
     def _refresh_firewall_area(self) -> None:
         summary = firewall_summary(self._firewall_state)
         self.firewall_summary_label.setText(summary)
-        # Detail line from read-only detection (degrades to unknown)
         if self._firewall_detail is None:
             try:
                 self._firewall_detail = detect_firewall()
             except Exception:  # noqa: BLE001
                 self._firewall_detail = {"tool": "unknown", "active": "unknown", "detail": ""}
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
-        # Show as one copyable block; spec example joins with && for contiguous, but discrete needs lines.
         joined = (
             " && ".join(cmds)
             if self._firewall_state is FirewallState.CONTIGUOUS
             else "\n".join(cmds)
         )
-        # Append firewall tool status when known
         tool = str(self._firewall_detail.get("tool", "unknown"))
         active = self._firewall_detail.get("active", "unknown")
-        detail = str(self._firewall_detail.get("detail", ""))[:120]
-        status_suffix = f"  [detected: {tool} active={active}]" if tool != "unknown" else ""
-        if detail and tool != "unknown":
-            status_suffix += f" — {detail}"
+        raw_detail = str(self._firewall_detail.get("detail", ""))
+        # Sanitize raw detail: don't dump raw stderr ("ERROR: need root") into mono label.
+        # Show friendly warning separately.
+        low = raw_detail.lower()
+        is_error_detail = any(k in low for k in ("error:", "permission", "need to be root", "warn"))
+        # Only show a short, user-facing status suffix — not raw script output.
+        if tool != "unknown" and active != "unknown":
+            status_suffix = f"  [detected: {tool} active={active}]"
+        elif tool != "unknown":
+            status_suffix = f"  [detected: {tool}]"
+        else:
+            status_suffix = ""
         self.firewall_cmd_label.setText(joined + status_suffix)
         self.firewall_summary_label.setToolTip(summary)
+        # Styled warning for permission / error cases — not raw dump
+        if is_error_detail and tool != "unknown":
+            self.firewall_warning_label.setText(
+                "Firewall detection needed permission — commands are still copyable. Run the copied command in a terminal (may need sudo)."
+            )
+            self.firewall_warning_label.setVisible(self._experimental_mode)
+        else:
+            self.firewall_warning_label.setVisible(False)
 
     def _on_copy_firewall_clicked(self) -> None:
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
@@ -517,8 +561,26 @@ class MainWindow(QMainWindow):
                     "detail": "",
                     "command_suggestion": "sudo ufw allow 5353/udp",
                 }
-        text = mdns_status_text(self._mdns_info)
-        self.mdns_label.setText(text)
+        # Simple mode should stay jargon-free: strip bus names / IPs for Simple tab.
+        # Full technical phrasing stays in tooltip / experimental Advanced.
+        raw_text = mdns_status_text(self._mdns_info)
+        # Shorten for Simple: remove " — org.freedesktop..." and "224.0.0.251/ff02::fb" details
+        short = raw_text
+        # Trim after " — " to keep just availability sentence when in non-experimental context
+        if not self._experimental_mode:
+            # e.g. "mDNS available via avahi (UDP 5353 to 224.0.0.251/ff02::fb) — detail" -> keep before " — "
+            if " — " in short:
+                short = short.split(" — ", 1)[0]
+            # Further simplify network notation for Simple
+            short = short.replace(" (UDP 5353 to 224.0.0.251/ff02::fb)", "").replace(
+                " (UDP 5353)", ""
+            )
+        else:
+            # Even in experimental Simple, drop the raw bus name to keep it readable
+            short = short.replace(" — org.freedesktop.Avahi on bus", "").replace(
+                " — org.freedesktop.resolve1 on bus", ""
+            )
+        self.mdns_label.setText(short)
         self.mdns_label.setToolTip(str(self._mdns_info.get("detail", "")))
 
     def _on_copy_mdns_clicked(self) -> None:
@@ -533,18 +595,34 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        # Header + placeholder so empty pane doesn't look like a bug (30% blank)
+        header = QLabel("Output log")
+        header.setStyleSheet(
+            "QLabel { font-weight: 600; font-size: 9pt; color: palette(mid); padding: 0 2px; }"
+        )
+        layout.addWidget(header)
+
         self.log_pane = QPlainTextEdit()
         self.log_pane.setReadOnly(True)
         self.log_pane.setMaximumBlockCount(2000)
         self.log_pane.setProperty("monospace", True)
         self.log_pane.setFont(self._monospace_font())
-        layout.addWidget(self.log_pane, stretch=1)
+        self.log_pane.setPlaceholderText("Log output will appear here once UxPlay starts…")
+        # Reduce vertical greed — was stretch=1 taking 40% of window; now compact
+        self.log_pane.setMinimumHeight(96)
+        self.log_pane.setMaximumHeight(220)
+        layout.addWidget(self.log_pane, stretch=0)
 
         buttons_row = QHBoxLayout()
         copy_button = QPushButton("Copy log")
-        copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        from PySide6.QtGui import QIcon as _QIlog
+
+        if not _QIlog.fromTheme("edit-copy").isNull():
+            copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
         copy_button.clicked.connect(self._on_copy_log_clicked)
         diagnostics_button = QPushButton("Copy diagnostics")
+        if not _QIlog.fromTheme("edit-copy").isNull():
+            diagnostics_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
         diagnostics_button.clicked.connect(self._on_copy_diagnostics_clicked)
         buttons_row.addWidget(copy_button)
         buttons_row.addWidget(diagnostics_button)
@@ -718,14 +796,19 @@ class MainWindow(QMainWindow):
             wizard_act.setIcon(icon("help-contents", QStyle.StandardPixmap.SP_DialogHelpButton))
             wizard_act.triggered.connect(self._open_wizard)
             diag_act = help_menu.addAction("&Copy diagnostics")
-            diag_act.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+            from PySide6.QtGui import QIcon as _QImenu
+
+            if not _QImenu.fromTheme("edit-copy").isNull():
+                diag_act.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
             diag_act.triggered.connect(self._on_copy_diagnostics_clicked)
             help_menu.addSeparator()
             # Experimental mode — hidden advanced UI behind a toggle (default off, simple by default)
             self.experimental_action = help_menu.addAction("Experimental mode")
             self.experimental_action.setCheckable(True)
             self.experimental_action.setChecked(self._experimental_mode)
-            self.experimental_action.setToolTip("Show Advanced tab, recording, raw options, and detailed firewall/mDNS commands")
+            self.experimental_action.setToolTip(
+                "Show Advanced tab, recording, raw options, and detailed firewall/mDNS commands"
+            )
             self.experimental_action.toggled.connect(self._on_experimental_toggled)
             help_menu.addSeparator()
             about_act = help_menu.addAction("&About")
@@ -770,10 +853,16 @@ class MainWindow(QMainWindow):
             if hasattr(self, "_advanced_page"):
                 try:
                     # Hide filter/preview/raw when not experimental, but keep the page itself via tab visibility
-                    if hasattr(self._advanced_page, "_filter_bar") and self._advanced_page._filter_bar is not None:
+                    if (
+                        hasattr(self._advanced_page, "_filter_bar")
+                        and self._advanced_page._filter_bar is not None
+                    ):
                         fb = self._advanced_page._filter_bar
                         fb.setVisible(self._experimental_mode)
-                    if hasattr(self._advanced_page, "_preview_bar") and self._advanced_page._preview_bar is not None:
+                    if (
+                        hasattr(self._advanced_page, "_preview_bar")
+                        and self._advanced_page._preview_bar is not None
+                    ):
                         preview = self._advanced_page._preview_bar
                         # preview is a QWidget stored as object for fail-safe
                         cast(QWidget, preview).setVisible(self._experimental_mode)
@@ -1033,7 +1122,16 @@ class MainWindow(QMainWindow):
     def _apply_state(self) -> None:
         self.status_dot.set_state(self._state)
         self.state_label.setText(self._state.name.capitalize())
-        self.statusBar().showMessage(self._state.name.capitalize())
+        # Avoid duplicating "Stopped" in both the header pill and the bottom statusbar.
+        # Bottom bar now shows context, not the same single word.
+        msgs = {
+            ServerState.STOPPED: "Ready — press Start",
+            ServerState.STARTING: "Starting UxPlay…",
+            ServerState.RUNNING: "Running — waiting for AirPlay client",
+            ServerState.STOPPING: "Stopping…",
+            ServerState.FAILED: "Failed — see log output",
+        }
+        self.statusBar().showMessage(msgs.get(self._state, self._state.name.capitalize()))
         self.setWindowTitle(
             "UxPlay"
             if self._state == ServerState.STOPPED

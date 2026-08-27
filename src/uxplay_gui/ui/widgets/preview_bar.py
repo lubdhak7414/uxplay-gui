@@ -61,7 +61,13 @@ class PreviewBar(QWidget):
         row_lay.addWidget(scroll, stretch=1)
 
         self.copy_button = QPushButton("Copy")
-        self.copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        _copy_ic = icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon)
+        # Avoid floppy fallback when no theme — text-only is less confusing than floppy
+        from PySide6.QtGui import QIcon as _QIcon1
+
+        if not _QIcon1.fromTheme("edit-copy").isNull():
+            self.copy_button.setIcon(_copy_ic)
+        # else: no icon — placeholder avoids 3.5" floppy misread as "Save"
         self.copy_button.setToolTip("Copy effective rc file to clipboard")
         self.copy_button.clicked.connect(self._on_copy)
         row_lay.addWidget(self.copy_button)

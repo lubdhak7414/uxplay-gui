@@ -283,6 +283,11 @@ class AdvancedPage(QWidget):
 
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
+            # No horizontal scrollbar — prevents tiny inner scrollbars / "scrollbar inception"
+            from PySide6.QtCore import Qt as _QtSB
+
+            scroll.setHorizontalScrollBarPolicy(_QtSB.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setVerticalScrollBarPolicy(_QtSB.ScrollBarPolicy.ScrollBarAsNeeded)
             content = QWidget()
             content_layout = QVBoxLayout(content)
             content_layout.setContentsMargins(0, 0, 0, 0)
@@ -364,10 +369,16 @@ class AdvancedPage(QWidget):
             except Exception:  # noqa: BLE001, S110
                 pass
 
-            # No-results placeholder (hidden by default)
-            self._filter_no_results = QLabel("No options match the filter.")
+            # No-results placeholder — stronger styling with icon, not faint floating text
+            self._filter_no_results = QLabel(
+                "⟡  No options match the filter — try a different keyword or clear the search."
+            )
             self._filter_no_results.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self._filter_no_results.setStyleSheet("QLabel { color: palette(mid); padding: 12px; }")
+            self._filter_no_results.setWordWrap(True)
+            self._filter_no_results.setStyleSheet(
+                "QLabel { color: palette(text); background: palette(alternate-base); "
+                "border: 1px dashed palette(midlight); border-radius: 10px; padding: 18px; font-weight: 500; }"
+            )
             self._filter_no_results.hide()
             content_layout.addWidget(self._filter_no_results)
             content_layout.addStretch(1)
