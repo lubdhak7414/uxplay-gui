@@ -1,0 +1,44 @@
+"""Filter bar for the Advanced page — debounced text filter over flags/descriptions."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QStyle, QWidget
+
+from uxplay_gui.ui.icons import icon
+
+
+class FilterBar(QWidget):
+    """Single-line search. Wraps a QLineEdit with clear button and find icon.
+
+    Emits ``filterChanged`` debounced by the caller (AdvancedPage) via
+    textChanged → 150 ms singleShot; this widget itself emits synchronously.
+    """
+
+    filterChanged = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit()
+        self.edit.setObjectName("filterEdit")
+        self.edit.setPlaceholderText("Filter options…  (flag, description, group)")
+        self.edit.setClearButtonEnabled(True)
+        # Left find icon via addAction — uses themed icon, falls back to standard
+        try:
+            act = self.edit.addAction(icon("edit-find", QStyle.StandardPixmap.SP_FileDialogContentsView), QLineEdit.ActionPosition.LeadingPosition)
+            _ = act
+        except Exception:  # noqa: BLE001, S110
+            pass
+        self.edit.textChanged.connect(self.filterChanged.emit)
+        lay.addWidget(self.edit)
+
+    def text(self) -> str:
+        return self.edit.text()
+
+    def set_text(self, text: str) -> None:
+        self.edit.setText(text)
+
+    def clear(self) -> None:
+        self.edit.clear()

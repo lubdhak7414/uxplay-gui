@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 from uxplay_gui.singleinstance import SingleInstanceGuard
 from uxplay_gui.ui.icons import init_icon_fallback
 from uxplay_gui.ui.main_window import MainWindow
+from uxplay_gui.ui.qss import apply_qss
 
 
 def main() -> int:
@@ -33,6 +34,7 @@ def main() -> int:
     app.setQuitOnLastWindowClosed(True)
 
     init_icon_fallback()
+    apply_qss(app)
 
     guard = SingleInstanceGuard()
     if not guard.try_acquire():

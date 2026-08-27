@@ -1,6 +1,6 @@
 [project]
 name = "uxplay-gui"
-version = "0.1.0"
+version = "0.2.0"
 description = "Add your description here"
 readme = "README.md"
 authors = [
@@ -20,6 +20,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/uxplay_gui"]
+# Ensure QSS design tokens ship in the wheel (hatch includes non-py by default,
+# but explicit include guards against prune).
+include = ["uxplay_gui/ui/qss/*.qss"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/uxplay_gui/ui/qss/*.qss"]
 
 [dependency-groups]
 dev = [

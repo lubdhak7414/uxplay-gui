@@ -125,3 +125,11 @@ def make_port_row(model: OptionModel, default_port: int) -> tuple[QCheckBox, QSp
     spin.setValue(default_port)
     bind_optional(model, "p", checkbox, spin)
     return checkbox, spin
+
+
+def make_record_row(model: OptionModel) -> tuple[QCheckBox, QLineEdit]:
+    checkbox = QCheckBox("Record to file")
+    edit = QLineEdit()
+    edit.setPlaceholderText("uxplay.mp4 (or path)")
+    bind_optional(model, "mp4", checkbox, edit)
+    return checkbox, edit

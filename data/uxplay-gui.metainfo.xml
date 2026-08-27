@@ -76,6 +76,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0" date="2026-08-27">
+      <description>
+        <p>Modern UX: palette-aware QSS (Breeze/Adwaita/Greybird + Unknown luminance), live theme switch, status-dot pulse, Advanced filter + collapsible groups + sticky preview, onboarding wizard, empty states, Recording affordance, and appstream-accurate screenshots.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-08-27">
       <description>
         <p>Initial packaged release. Full classifier, allow/block via deviceID, three-state firewall helper (contiguous / discrete bare-p / generic), mDNS detection, session-aware sink ranking, Hyprland hint, opt-in tray, and palette-derived dark/light handling.</p>

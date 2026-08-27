@@ -41,6 +41,7 @@ from uxplay_gui.option_widgets import (
     make_name_field,
     make_pin_row,
     make_port_row,
+    make_record_row,
     make_video_combo,
 )
 from uxplay_gui.rcfile import Option, render, write
@@ -53,6 +54,7 @@ from uxplay_gui.supervisor import (
     find_uxplay_bin,
 )
 from uxplay_gui.ui.advanced_page import AdvancedPage
+from uxplay_gui.ui.animations import fade_in, pulse_status_dot
 from uxplay_gui.ui.icons import icon
 from uxplay_gui.ui.status_dot import StatusDot
 
@@ -85,6 +87,7 @@ class MainWindow(QMainWindow):
         # Tray state — must exist before _build_simple_page which embeds the checkbox.
         self._tray_controller: object | None = None
         self._tray_quit_requested: bool = False
+        self._pulse_anim: object | None = None
         self.tray_checkbox = QCheckBox("Keep running in tray when closed")
         self.tray_checkbox.setToolTip(
             "When enabled, closing the window hides it to the tray and keeps UxPlay running. "
@@ -95,6 +98,8 @@ class MainWindow(QMainWindow):
         self.tray_checkbox.setChecked(bool(self._settings.value("tray_opt_in", False)))
         self.tray_checkbox.blockSignals(False)
         self.tray_checkbox.toggled.connect(self._on_tray_opt_in_toggled)
+
+        self._build_menu()
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -116,13 +121,15 @@ class MainWindow(QMainWindow):
         self._check_stale_process()
         self._setup_theme_live_update()
         self._setup_tray()
+        self._maybe_show_wizard()
 
     # -- construction -----------------------------------------------------
 
     def _build_onboarding_banner(self) -> QWidget:
         self.onboarding_box = QWidget()
+        self.onboarding_box.setObjectName("bannerWidget")
         self.onboarding_layout = QVBoxLayout(self.onboarding_box)
-        self.onboarding_layout.setContentsMargins(0, 0, 0, 8)
+        self.onboarding_layout.setContentsMargins(8, 8, 8, 8)
         self.onboarding_box.hide()
         return self.onboarding_box
 
@@ -173,8 +180,9 @@ class MainWindow(QMainWindow):
 
     def _build_rc_import_banner(self) -> QWidget:
         self.rc_import_box = QWidget()
+        self.rc_import_box.setObjectName("bannerWidget")
         layout = QHBoxLayout(self.rc_import_box)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(8, 8, 8, 8)
         self.rc_import_box.hide()
 
         existing_rc = rc_import.find_existing_rc()
@@ -235,8 +243,9 @@ class MainWindow(QMainWindow):
         once per install.
         """
         self.hyprland_hint_box = QWidget()
+        self.hyprland_hint_box.setObjectName("bannerWidget")
         hint_layout = QHBoxLayout(self.hyprland_hint_box)
-        hint_layout.setContentsMargins(4, 4, 4, 4)
+        hint_layout.setContentsMargins(8, 8, 8, 8)
 
         if not is_hyprland(self._session):
             self.hyprland_hint_box.hide()
@@ -274,14 +283,19 @@ class MainWindow(QMainWindow):
     def _build_top_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         self.start_stop_button = QPushButton("Start")
+        self.start_stop_button.setObjectName("primaryButton")
+        self.start_stop_button.setProperty("running", False)
         self.start_stop_button.setMinimumHeight(48)
         font = self.start_stop_button.font()
         font.setPointSize(font.pointSize() + 2)
         self.start_stop_button.setFont(font)
+        self.start_stop_button.setIcon(icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
         self.start_stop_button.clicked.connect(self._on_start_stop_clicked)
 
         self.status_dot = StatusDot()
         self.state_label = QLabel("Stopped")
+        # state label slightly muted, stays chip-like via palette(mid) internally; keep as QLabel
+        self.state_label.setStyleSheet("QLabel { padding: 4px 8px; }")
 
         row.addWidget(self.start_stop_button)
         row.addSpacing(12)
@@ -318,14 +332,26 @@ class MainWindow(QMainWindow):
         port_row.addWidget(self.port_spin)
         form.addRow("Network port", port_row)
 
+        record_row = QHBoxLayout()
+        self.record_check, self.record_edit = make_record_row(self._model)
+        record_row.addWidget(self.record_check)
+        record_row.addWidget(self.record_edit)
+        form.addRow("Recording", record_row)
+
         return form
 
     def _build_status_area(self) -> QWidget:
         box = QWidget()
+        box.setProperty("class", "card")
         layout = QVBoxLayout(box)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(8, 8, 8, 8)
 
         self.client_label = QLabel("No client connected.")
+        # subtle fade on first show; offscreen-safe — fade_in no-ops if effects unsupported
+        try:
+            fade_in(self.client_label, 150)
+        except Exception:  # noqa: BLE001, S110
+            pass
         layout.addWidget(self.client_label)
 
         self.pin_display = QLabel("")
@@ -472,6 +498,7 @@ class MainWindow(QMainWindow):
         self.log_pane = QPlainTextEdit()
         self.log_pane.setReadOnly(True)
         self.log_pane.setMaximumBlockCount(2000)
+        self.log_pane.setProperty("monospace", True)
         self.log_pane.setFont(self._monospace_font())
         layout.addWidget(self.log_pane, stretch=1)
 
@@ -614,13 +641,85 @@ class MainWindow(QMainWindow):
         repaints when the system switches light/dark (SPEC §3.10). The dot
         itself reads ``QPalette`` on every paint, so no hardcoded colors
         need updating — just a repaint.
+        Also re-applies QSS so palette(light/mid) tracks live theme.
         """
         try:
             from PySide6.QtGui import QGuiApplication
 
+            from uxplay_gui.ui.qss import apply_qss
+            from uxplay_gui.ui.theme import connect_theme_changed
+
+            def _on_scheme_changed(_scheme: object) -> None:
+                try:
+                    app = QApplication.instance()
+                    if app is not None:
+                        apply_qss(app)  # type: ignore[arg-type]
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                self.status_dot.update()
+                self.update()
+
+            connect_theme_changed(_on_scheme_changed)
+            # Fallback: also wire directly if helper didn't
             hints = QGuiApplication.styleHints()
             if hasattr(hints, "colorSchemeChanged"):
-                hints.colorSchemeChanged.connect(self.status_dot.update)  # type: ignore[attr-defined,unused-ignore]
+                try:
+                    hints.colorSchemeChanged.connect(self.status_dot.update)  # type: ignore[attr-defined,unused-ignore]
+                except Exception:  # noqa: BLE001, S110
+                    pass
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    # -- menu & wizard (Lane C) -------------------------------------------
+
+    def _build_menu(self) -> None:
+        try:
+            bar = self.menuBar()
+            help_menu = bar.addMenu("&Help")
+            wizard_act = help_menu.addAction("Open &wizard…")
+            wizard_act.setIcon(icon("help-contents", QStyle.StandardPixmap.SP_DialogHelpButton))
+            wizard_act.triggered.connect(self._open_wizard)
+            diag_act = help_menu.addAction("&Copy diagnostics")
+            diag_act.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+            diag_act.triggered.connect(self._on_copy_diagnostics_clicked)
+            help_menu.addSeparator()
+            about_act = help_menu.addAction("&About")
+            about_act.triggered.connect(self._show_about)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _maybe_show_wizard(self) -> None:
+        try:
+            from uxplay_gui.ui.onboarding_wizard import should_show_wizard
+
+            if should_show_wizard():
+                # Delay until window shown
+                from PySide6.QtCore import QTimer
+
+                QTimer.singleShot(400, self._open_wizard)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _open_wizard(self) -> None:
+        try:
+            from uxplay_gui.ui.onboarding_wizard import OnboardingWizard, mark_wizard_dismissed
+
+            wiz = OnboardingWizard(self)
+            wiz.finished.connect(lambda _r: mark_wizard_dismissed())
+            wiz.open()
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _show_about(self) -> None:
+        try:
+            QMessageBox.about(
+                self,
+                "About UxPlay GUI",
+                "UxPlay GUI — launcher for the UxPlay AirPlay server.\n\n"
+                "This app writes a config file and supervises one process; "
+                "it does not reimplement the server.\n\n"
+                "Upstream: https://github.com/FDH2/UxPlay",
+            )
         except Exception:  # noqa: BLE001, S110
             pass
 
@@ -773,6 +872,27 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(
             "UxPlay" if self._state == ServerState.STOPPED else f"UxPlay — {self._state.name.lower()}"
         )
+        # Primary button visual: running = highlight, shows Stop icon
+        try:
+            is_running = self._state not in (ServerState.STOPPED, ServerState.FAILED)
+            self.start_stop_button.setProperty("running", is_running)
+            self.start_stop_button.style().unpolish(self.start_stop_button)
+            self.start_stop_button.style().polish(self.start_stop_button)
+            if is_running:
+                self.start_stop_button.setIcon(icon("media-playback-stop", QStyle.StandardPixmap.SP_MediaStop))
+                if self._pulse_anim is None:
+                    self._pulse_anim = pulse_status_dot(self.status_dot, 900)
+            else:
+                self.start_stop_button.setIcon(icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
+                if self._pulse_anim is not None:
+                    try:
+                        self._pulse_anim.stop()  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                    self._pulse_anim = None
+                    self.status_dot.setWindowOpacity(1.0)
+        except Exception:  # noqa: BLE001, S110
+            pass
         # Keep tray tooltip / toggle text in sync (enhancement only; no tray → no-op).
         if self._tray_controller is not None:
             try:

@@ -10,6 +10,7 @@ from. The raw box alone keeps the app fully usable.
 
 from __future__ import annotations
 
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from uxplay_gui import advanced_groups
+from uxplay_gui import advanced_groups, paths
 from uxplay_gui.helpdoc import TYPE_HINTS, Arity, OptionSpec
 from uxplay_gui.option_model import OptionModel, bind, bind_optional
 from uxplay_gui.option_widgets import (
@@ -195,14 +196,47 @@ def _build_group_boxes(options: list[OptionSpec], model: OptionModel) -> list[QG
     return [boxes[group] for group in advanced_groups.GROUP_ORDER if forms[group].rowCount() > 0]
 
 
+def _form_label_for_field(form: QFormLayout, field: QWidget) -> QWidget | None:
+    for row in range(form.rowCount()):
+        item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        if item and item.widget() is field:
+            lab_item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            return lab_item.widget() if lab_item else None
+    return None
+
+
+def _set_rows_visible(form: QFormLayout, visible: bool) -> None:
+    for row in range(form.rowCount()):
+        lab = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        fld = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        if lab:
+            lw = lab.widget()
+            if lw is not None:
+                lw.setVisible(visible)
+        if fld:
+            fw = fld.widget()
+            if fw is not None:
+                fw.setVisible(visible)
+
+
 class AdvancedPage(QWidget):
     def __init__(
         self, options: list[OptionSpec], model: OptionModel, parent: QWidget | None = None
     ) -> None:
         super().__init__(parent)
+        self._model = model
+        self._options = options
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
 
         self.degraded = not options
+        # Keep refs for filtering / collapsible
+        self._group_boxes: list[QGroupBox] = []
+        self._group_forms: list[QFormLayout] = []
+        self._row_entries: list[tuple[OptionSpec, QWidget, str]] = []
+        self._filter_bar: QWidget | None = None
+        self._filter_no_results: QLabel | None = None
+
         if self.degraded:
             banner = QLabel(
                 "Option auto-detection failed, so this page shows only the raw-options box "
@@ -212,14 +246,119 @@ class AdvancedPage(QWidget):
             )
             banner.setWordWrap(True)
             banner.setStyleSheet("QLabel { padding: 8px; }")
+            banner.setObjectName("bannerWidget")
             layout.addWidget(banner)
+            self._group_boxes = []
         else:
+            # --- Filter bar (Lane B) ---
+            try:
+                from uxplay_gui.ui.widgets.filter_bar import FilterBar
+
+                self._filter_bar = FilterBar()
+                # Debounce 150 ms: collect after typing pause
+                self._filter_timer = QTimer(self)
+                self._filter_timer.setSingleShot(True)
+                self._filter_timer.setInterval(150)
+                self._filter_timer.timeout.connect(self._apply_filter)
+
+                def _on_filter_text(txt: str) -> None:
+                    # Restart debounce
+                    self._filter_timer.stop()
+                    self._filter_timer.start()
+
+                self._filter_bar.filterChanged.connect(_on_filter_text)
+                layout.addWidget(self._filter_bar)
+            except Exception:  # noqa: BLE001
+                self._filter_bar = None
+
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             content = QWidget()
             content_layout = QVBoxLayout(content)
+            content_layout.setContentsMargins(0, 0, 0, 0)
+
             for box in _build_group_boxes(options, model):
                 content_layout.addWidget(box)
+                self._group_boxes.append(box)
+                # Find form inside box
+                form: QFormLayout | None = None
+                for child in box.children():
+                    if isinstance(child, QFormLayout):
+                        form = child
+                        break
+                if form is not None:
+                    self._group_forms.append(form)
+                    for row in range(form.rowCount()):
+                        label_item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+                        field_item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+                        field = field_item.widget() if field_item else None
+                        if field is not None:
+                            # Recover spec via tooltip or label text
+                            label_text = ""
+                            if label_item and label_item.widget():
+                                w = label_item.widget()
+                                if w is not None:
+                                    label_text = w.text().lstrip("-")  # type: ignore[attr-defined]
+                                else:
+                                    label_text = ""
+                            spec = next((s for s in options if s.flag == label_text), None)
+                            if spec is not None:
+                                self._row_entries.append((spec, field, box.title()))
+
+            # Collapsible: make each QGroupBox checkable (checkbox in title)
+            # Persisted via QSettings "group_collapsed/<group>" (bool)
+            try:
+                settings = QSettings(paths.SETTINGS_ORG, paths.SETTINGS_APP)
+                for box in self._group_boxes:
+                    key = f"group_collapsed/{box.title()}"
+                    collapsed = bool(settings.value(key, False))
+                    box.setCheckable(True)
+                    box.setChecked(not collapsed)
+                    # When unchecked, hide rows (checked==expanded)
+                    def _make_toggler(b: QGroupBox, k: str) -> object:
+                        def _toggle(checked: bool) -> None:
+                            # checked means expanded
+                            collapsed_now = not checked
+                            settings.setValue(k, collapsed_now)
+                            # Hide/show field+label for each row in this box's form
+                            for child in b.children():
+                                if isinstance(child, QFormLayout):
+                                    form2 = child
+                                    for r in range(form2.rowCount()):
+                                        lab = form2.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                        fld = form2.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                        if lab and lab.widget():
+                                            lab.widget().setVisible(checked)  # type: ignore[union-attr]
+                                        if fld and fld.widget():
+                                            fld.widget().setVisible(checked)  # type: ignore[union-attr]
+                                    break
+
+                        return _toggle
+
+                    # Initial state
+                    was_checked = box.isChecked()
+                    # Apply initial visibility based on collapsed
+                    for child in box.children():
+                        if isinstance(child, QFormLayout):
+                            f = child
+                            for r in range(f.rowCount()):
+                                lab = f.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                fld = f.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                if lab and lab.widget():
+                                    lab.widget().setVisible(was_checked)  # type: ignore[union-attr]
+                                if fld and fld.widget():
+                                    fld.widget().setVisible(was_checked)  # type: ignore[union-attr]
+                            break
+                    box.toggled.connect(_make_toggler(box, key))
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+            # No-results placeholder (hidden by default)
+            self._filter_no_results = QLabel("No options match the filter.")
+            self._filter_no_results.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._filter_no_results.setStyleSheet("QLabel { color: palette(mid); padding: 12px; }")
+            self._filter_no_results.hide()
+            content_layout.addWidget(self._filter_no_results)
             content_layout.addStretch(1)
             scroll.setWidget(content)
             layout.addWidget(scroll, stretch=1)
@@ -227,3 +366,119 @@ class AdvancedPage(QWidget):
         known_flags = frozenset(spec.flag for spec in options)
         self.raw_box = RawOptionsBox(known_flags)
         layout.addWidget(self.raw_box)
+
+        # --- Sticky preview bar (Lane B) ---
+        self._preview_bar: object | None = None
+        try:
+            from uxplay_gui.ui.widgets.preview_bar import PreviewBar
+
+            # Effective specs fallback handled inside PreviewBar
+            eff_specs = options
+            bar = PreviewBar(eff_specs, model, lambda: self.raw_box.raw_lines())
+            self._preview_bar = bar
+            layout.addWidget(bar)
+            # Raw box changes also refresh preview (model already wired inside)
+            self.raw_box.edit.textChanged.connect(bar.refresh)
+        except Exception:  # noqa: BLE001
+            self._preview_bar = None
+
+    def _apply_filter(self) -> None:
+        if self._filter_bar is None:
+            return
+        try:
+            # FilterBar exposes edit; else fallback to text()
+            query = ""
+            fb = self._filter_bar
+            if fb is not None and hasattr(fb, "edit"):
+                query = getattr(fb, "edit").text().strip().lower()  # noqa: B009
+            elif fb is not None and hasattr(fb, "text"):
+                query = getattr(fb, "text")().strip().lower() if callable(getattr(fb, "text")) else str(getattr(fb, "text")).strip().lower()  # noqa: B009
+            # Show all if empty
+            if not query:
+                for _spec, widget, _group in self._row_entries:
+                    widget.setVisible(True)
+                    # label
+                    for box in self._group_boxes:
+                        for child in box.children():
+                            if isinstance(child, QFormLayout):
+                                for r in range(child.rowCount()):
+                                    fi = child.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                    if fi and fi.widget() is widget:
+                                        lab = child.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                        if lab and lab.widget():
+                                            lab.widget().setVisible(True)  # type: ignore[union-attr]
+                                        break
+                    # group boxes themselves — respect collapsed state still
+                    # (if box is checkable and unchecked, keep rows hidden)
+                for box in self._group_boxes:
+                    # Only hide box if its form has zero visible rows after filter — but with empty query, show all
+                    if box.isCheckable() and not box.isChecked():
+                        # collapsed: keep hidden rows as before, but box itself visible
+                        pass
+                    box.setVisible(True)
+                if self._filter_no_results:
+                    self._filter_no_results.hide()
+                return
+
+            # Evaluate per-row match: flag, description, group
+            visible_any = False
+            # Track per-group visible row count
+            group_visible: dict[str, int] = {b.title(): 0 for b in self._group_boxes}
+            for spec, widget, group in self._row_entries:
+                hay = f"{spec.flag} {spec.description} {group}".lower()
+                matched = query in hay
+                widget.setVisible(matched)
+                # label widget visibility
+                for box in self._group_boxes:
+                    if box.title() != group:
+                        continue
+                    for child in box.children():
+                        if isinstance(child, QFormLayout):
+                            for r in range(child.rowCount()):
+                                fi = child.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                if fi and fi.widget() is widget:
+                                    lab = child.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                    if lab and lab.widget():
+                                        lab.widget().setVisible(matched)  # type: ignore[union-attr]
+                                    break
+                            break
+                    break
+                if matched:
+                    group_visible[group] = group_visible.get(group, 0) + 1
+                    visible_any = True
+                # If group query itself matches group name, force all rows in that group visible
+                if query in group.lower():
+                    widget.setVisible(True)
+                    for box in self._group_boxes:
+                        if box.title() != group:
+                            continue
+                        for child in box.children():
+                            if isinstance(child, QFormLayout):
+                                for r in range(child.rowCount()):
+                                    fi = child.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                    if fi and fi.widget() is widget:
+                                        lab = child.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                        if lab and lab.widget():
+                                            lab.widget().setVisible(True)  # type: ignore[union-attr]
+                                        break
+                                break
+                        break
+                    group_visible[group] = sum(1 for s, _w, g in self._row_entries if g == group)
+                    visible_any = True
+
+            # Hide group boxes with zero visible rows
+            for box in self._group_boxes:
+                cnt = group_visible.get(box.title(), 0)
+                # When filtering, collapsed checkbox state is overridden — show box if any row matches
+                if cnt == 0:
+                    box.setVisible(False)
+                else:
+                    box.setVisible(True)
+                    # Ensure box is expanded when filter active (so results visible)
+                    if box.isCheckable() and not box.isChecked():
+                        box.setChecked(True)
+
+            if self._filter_no_results:
+                self._filter_no_results.setVisible(not visible_any)
+        except Exception:  # noqa: BLE001, S110
+            pass

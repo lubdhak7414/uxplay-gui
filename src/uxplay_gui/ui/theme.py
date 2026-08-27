@@ -43,3 +43,23 @@ def is_dark() -> bool:
     window = app.palette().color(QPalette.ColorRole.Window)
     luminance = 0.299 * window.red() + 0.587 * window.green() + 0.114 * window.blue()
     return luminance < 128
+
+
+def window_luminance() -> float:
+    """Return Window palette luminance 0..255 (for testing the <128 gate)."""
+    app = cast(QApplication, QApplication.instance())
+    assert app is not None
+    c = app.palette().color(QPalette.ColorRole.Window)
+    return 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+
+
+def connect_theme_changed(slot: object) -> bool:
+    """Connect *slot* to colorSchemeChanged if available; return whether connected."""
+    try:
+        hints = QGuiApplication.styleHints()
+        if hasattr(hints, "colorSchemeChanged"):
+            hints.colorSchemeChanged.connect(slot)  # type: ignore[attr-defined,unused-ignore]
+            return True
+    except Exception:  # noqa: BLE001, S110
+        pass
+    return False

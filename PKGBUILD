@@ -3,7 +3,7 @@
 # is a placeholder that tracks pyproject.toml's project name (uxplay-gui).
 # Update `url` and `source` if the GitHub owner changes.
 pkgname=uxplay-gui
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Desktop front end for the UxPlay AirPlay mirroring server"
 arch=('any')
