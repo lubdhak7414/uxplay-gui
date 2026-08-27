@@ -7,11 +7,13 @@ import json
 import os
 import signal
 import socket
+from typing import cast
 
 from PySide6.QtCore import QRegularExpression, QSettings, Qt
 from PySide6.QtGui import QCloseEvent, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -28,6 +30,9 @@ from PySide6.QtWidgets import (
 from uxplay_gui import advanced_options, helpdoc, paths, rc_import
 from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
+from uxplay_gui.firewall import State as FirewallState
+from uxplay_gui.firewall import detect_firewall, firewall_commands, firewall_summary, ports_state
+from uxplay_gui.mdns import detect_mdns, mdns_status_text
 from uxplay_gui.onboarding import Blocker, check_all
 from uxplay_gui.option_model import OptionModel
 from uxplay_gui.option_widgets import (
@@ -40,6 +45,7 @@ from uxplay_gui.option_widgets import (
 )
 from uxplay_gui.rcfile import Option, render, write
 from uxplay_gui.rcfile import read as read_rc
+from uxplay_gui.session import detect_session, is_hyprland, xwayland_diagnostic
 from uxplay_gui.supervisor import (
     Supervisor,
     find_stale_uxplay_pid,
@@ -60,7 +66,13 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(560, 520)
 
         self._settings = QSettings(paths.SETTINGS_ORG, paths.SETTINGS_APP)
+        self._session = detect_session()
         self._state = ServerState.STOPPED
+        self._last_device_id: str | None = None
+        self._firewall_state: FirewallState = FirewallState.NO_PORTS_LINE
+        self._firewall_ports: dict[str, list[int]] | None = None
+        self._firewall_detail: dict[str, object] | None = None
+        self._mdns_info: dict[str, object] | None = None
         self._supervisor: Supervisor | None = None
         self._uxplay_bin = find_uxplay_bin()
         self._stdbuf_bin = find_stdbuf_bin()
@@ -69,6 +81,20 @@ class MainWindow(QMainWindow):
 
         self._model = OptionModel(self)
         self._load_model_from_settings()
+
+        # Tray state — must exist before _build_simple_page which embeds the checkbox.
+        self._tray_controller: object | None = None
+        self._tray_quit_requested: bool = False
+        self.tray_checkbox = QCheckBox("Keep running in tray when closed")
+        self.tray_checkbox.setToolTip(
+            "When enabled, closing the window hides it to the tray and keeps UxPlay running. "
+            "Use Quit from the tray menu to stop."
+        )
+        # Set initial checked without emitting toggled; the handler + _setup_tray will sync.
+        self.tray_checkbox.blockSignals(True)
+        self.tray_checkbox.setChecked(bool(self._settings.value("tray_opt_in", False)))
+        self.tray_checkbox.blockSignals(False)
+        self.tray_checkbox.toggled.connect(self._on_tray_opt_in_toggled)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -85,7 +111,11 @@ class MainWindow(QMainWindow):
         self._advanced_page.raw_box.set_text(str(self._settings.value("raw_options", "")))
         self._refresh_start_button_availability()
         self._refresh_onboarding_banner()
+        self._refresh_firewall_area()
+        self._refresh_mdns_area()
         self._check_stale_process()
+        self._setup_theme_live_update()
+        self._setup_tray()
 
     # -- construction -----------------------------------------------------
 
@@ -190,9 +220,56 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.addLayout(self._build_form())
+        layout.addWidget(self.tray_checkbox)
+        layout.addWidget(self._build_hyprland_hint())
         layout.addWidget(self._build_status_area())
         layout.addStretch(1)
         return page
+
+    def _build_hyprland_hint(self) -> QWidget:
+        """Hyprland tiling hint (SPEC.md §3.7).
+
+        Information only — never writes to hyprland.conf. Shown when
+        ``XDG_CURRENT_DESKTOP`` contains ``HYPRLAND`` and persisted via
+        ``QSettings`` key ``hyprland_hint_dismissed`` so it is dismissible
+        once per install.
+        """
+        self.hyprland_hint_box = QWidget()
+        hint_layout = QHBoxLayout(self.hyprland_hint_box)
+        hint_layout.setContentsMargins(4, 4, 4, 4)
+
+        if not is_hyprland(self._session):
+            self.hyprland_hint_box.hide()
+            return self.hyprland_hint_box
+        if bool(self._settings.value("hyprland_hint_dismissed", False)):
+            self.hyprland_hint_box.hide()
+            return self.hyprland_hint_box
+
+        text = QLabel(
+            "Hyprland will tile the video window. To float it: "
+            "<code>windowrulev2 = float, class:^(uxplay)$</code> — "
+            "run <code>hyprctl clients</code> to confirm the class."
+        )
+        text.setWordWrap(True)
+        text.setTextFormat(Qt.TextFormat.RichText)
+        hint_layout.addWidget(text, stretch=1)
+
+        copy_button = QPushButton("Copy rule")
+        copy_button.clicked.connect(
+            lambda: QApplication.clipboard().setText("windowrulev2 = float, class:^(uxplay)$")
+        )
+        hint_layout.addWidget(copy_button)
+
+        dismiss_button = QPushButton("Dismiss")
+        dismiss_button.clicked.connect(self._on_dismiss_hyprland_hint)
+        hint_layout.addWidget(dismiss_button)
+
+        self.hyprland_hint_box.show()
+        return self.hyprland_hint_box
+
+    def _on_dismiss_hyprland_hint(self) -> None:
+        self._settings.setValue("hyprland_hint_dismissed", True)
+        self.hyprland_hint_box.hide()
 
     def _build_top_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -260,7 +337,132 @@ class MainWindow(QMainWindow):
         self.pin_display.hide()
         layout.addWidget(self.pin_display)
 
+        self.device_area = QWidget()
+        device_layout = QHBoxLayout(self.device_area)
+        device_layout.setContentsMargins(0, 0, 0, 0)
+        self.device_label = QLabel("")
+        self.device_label.setWordWrap(True)
+        self.device_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        device_layout.addWidget(self.device_label, stretch=1)
+        self.allow_button = QPushButton("Allow this device")
+        self.allow_button.setToolTip("Append 'allow <deviceID>' to the config (raw options)")
+        self.allow_button.clicked.connect(self._on_allow_clicked)
+        device_layout.addWidget(self.allow_button)
+        self.block_button = QPushButton("Block this device")
+        self.block_button.setToolTip("Append 'block <deviceID>' to the config (raw options)")
+        self.block_button.clicked.connect(self._on_block_clicked)
+        device_layout.addWidget(self.block_button)
+        self.device_area.hide()
+        layout.addWidget(self.device_area)
+
+        # Firewall three-state helper (PLAN §1.1) + mDNS read-only (SPEC §1.2)
+        self.firewall_summary_label = QLabel("")
+        self.firewall_summary_label.setWordWrap(True)
+        layout.addWidget(self.firewall_summary_label)
+
+        firewall_cmd_row = QWidget()
+        firewall_cmd_layout = QHBoxLayout(firewall_cmd_row)
+        firewall_cmd_layout.setContentsMargins(0, 0, 0, 0)
+        self.firewall_cmd_label = QLabel("")
+        self.firewall_cmd_label.setWordWrap(True)
+        self.firewall_cmd_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.firewall_cmd_label.setStyleSheet("QLabel { font-family: monospace; }")
+        firewall_cmd_layout.addWidget(self.firewall_cmd_label, stretch=1)
+        self.firewall_copy_button = QPushButton("Copy firewall commands")
+        self.firewall_copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.firewall_copy_button.clicked.connect(self._on_copy_firewall_clicked)
+        firewall_cmd_layout.addWidget(self.firewall_copy_button)
+        layout.addWidget(firewall_cmd_row)
+
+        mdns_row = QWidget()
+        mdns_layout = QHBoxLayout(mdns_row)
+        mdns_layout.setContentsMargins(0, 0, 0, 0)
+        self.mdns_label = QLabel("")
+        self.mdns_label.setWordWrap(True)
+        self.mdns_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        mdns_layout.addWidget(self.mdns_label, stretch=1)
+        self.mdns_copy_button = QPushButton("Copy mDNS command")
+        self.mdns_copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.mdns_copy_button.clicked.connect(self._on_copy_mdns_clicked)
+        mdns_layout.addWidget(self.mdns_copy_button)
+        layout.addWidget(mdns_row)
+
         return box
+
+    def _refresh_device_area(self) -> None:
+        if self._last_device_id:
+            self.device_label.setText(f"Device ID: {self._last_device_id}")
+            self.device_area.show()
+        else:
+            self.device_area.hide()
+
+    def _append_raw_line(self, line: str) -> None:
+        # Raw-lines path keeps one-flag-one-owner intact and handles
+        # repeated -allow/-block naturally; the generic Advanced-page
+        # allow/block widgets (single valued) remain as an alternative
+        # for users who prefer them — trade-off documented in task spec.
+        self._advanced_page.raw_box.edit.appendPlainText(line)
+        self._save_settings()
+
+    def _on_allow_clicked(self) -> None:
+        if not self._last_device_id:
+            return
+        did = self._last_device_id
+        self._append_raw_line(f"allow {did}")
+        self.statusBar().showMessage(f"Added allow {did} — restart UxPlay to apply", 5000)
+
+    def _on_block_clicked(self) -> None:
+        if not self._last_device_id:
+            return
+        did = self._last_device_id
+        self._append_raw_line(f"block {did}")
+        self.statusBar().showMessage(f"Added block {did} — restart UxPlay to apply", 5000)
+
+    def _refresh_firewall_area(self) -> None:
+        summary = firewall_summary(self._firewall_state)
+        self.firewall_summary_label.setText(summary)
+        # Detail line from read-only detection (degrades to unknown)
+        if self._firewall_detail is None:
+            try:
+                self._firewall_detail = detect_firewall()
+            except Exception:  # noqa: BLE001
+                self._firewall_detail = {"tool": "unknown", "active": "unknown", "detail": ""}
+        cmds = firewall_commands(self._firewall_state, self._firewall_ports)
+        # Show as one copyable block; spec example joins with && for contiguous, but discrete needs lines.
+        joined = " && ".join(cmds) if self._firewall_state is FirewallState.CONTIGUOUS else "\n".join(cmds)
+        # Append firewall tool status when known
+        tool = str(self._firewall_detail.get("tool", "unknown"))
+        active = self._firewall_detail.get("active", "unknown")
+        detail = str(self._firewall_detail.get("detail", ""))[:120]
+        status_suffix = f"  [detected: {tool} active={active}]" if tool != "unknown" else ""
+        if detail and tool != "unknown":
+            status_suffix += f" — {detail}"
+        self.firewall_cmd_label.setText(joined + status_suffix)
+        self.firewall_summary_label.setToolTip(summary)
+
+    def _on_copy_firewall_clicked(self) -> None:
+        cmds = firewall_commands(self._firewall_state, self._firewall_ports)
+        # Spec example uses && for contiguous; keep list form identical to commands.
+        text = " && ".join(cmds) if self._firewall_state is FirewallState.CONTIGUOUS else "\n".join(cmds)
+        QApplication.clipboard().setText(text)
+        self.statusBar().showMessage("Copied firewall commands", 3000)
+
+    def _refresh_mdns_area(self) -> None:
+        if self._mdns_info is None:
+            try:
+                self._mdns_info = detect_mdns()
+            except Exception:  # noqa: BLE001
+                self._mdns_info = {"available": False, "backend": "unknown", "detail": "", "command_suggestion": "sudo ufw allow 5353/udp"}
+        text = mdns_status_text(self._mdns_info)
+        self.mdns_label.setText(text)
+        self.mdns_label.setToolTip(str(self._mdns_info.get("detail", "")))
+
+    def _on_copy_mdns_clicked(self) -> None:
+        if self._mdns_info is None:
+            self._refresh_mdns_area()
+        suggestion = str(self._mdns_info.get("command_suggestion", "sudo ufw allow 5353/udp"))  # type: ignore[union-attr]
+        QApplication.clipboard().setText(suggestion)
+        self.statusBar().showMessage("Copied mDNS command", 3000)
 
     def _build_log_area(self) -> QWidget:
         box = QWidget()
@@ -290,6 +492,137 @@ class MainWindow(QMainWindow):
         font = QFont("monospace")
         font.setStyleHint(QFont.StyleHint.Monospace)
         return font
+
+    # -- tray (SPEC §3.6, opt-in, enhancement only) ---------------------
+
+    def _setup_tray(self) -> None:
+        """Wire the tray opt-in checkbox and controller.
+
+        Strictly enhancement: if no host is available we never construct a
+        ``QSystemTrayIcon`` and we hide the checkbox so it is never
+        mentioned. On ``offscreen`` this keeps the tests headless.
+        """
+        from uxplay_gui.ui.tray import TrayController, is_tray_available
+
+        app = QApplication.instance()
+        assert app is not None
+        app_cast = cast(QApplication, app)
+
+        available = is_tray_available()
+        if not available:
+            self.tray_checkbox.hide()
+            # Ensure quitOnLastWindowClosed stays True (the safe default).
+            app_cast.setQuitOnLastWindowClosed(True)
+            # Tear down any stale controller if availability changed.
+            if self._tray_controller is not None:
+                try:
+                    cast(object, self._tray_controller).destroy()  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                self._tray_controller = None
+            return
+
+        # Host is available → checkbox is the opt-in surface.
+        self.tray_checkbox.show()
+        checked = bool(self._settings.value("tray_opt_in", False))
+        # Keep checkbox in sync if settings changed externally.
+        if self.tray_checkbox.isChecked() != checked:
+            self.tray_checkbox.blockSignals(True)
+            self.tray_checkbox.setChecked(checked)
+            self.tray_checkbox.blockSignals(False)
+
+        app_cast.setQuitOnLastWindowClosed(not checked)
+
+        if checked:
+            if self._tray_controller is None:
+                self._tray_controller = TrayController(self, app_cast)
+                # Sync tooltip / toggle text to current state.
+                try:
+                    cast(object, self._tray_controller).update_state(  # type: ignore[attr-defined]
+                        self._state, self.client_label.text()
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+        else:
+            if self._tray_controller is not None:
+                try:
+                    cast(object, self._tray_controller).destroy()  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                self._tray_controller = None
+
+    def _on_tray_opt_in_toggled(self, checked: bool) -> None:
+        self._settings.setValue("tray_opt_in", checked)
+        app = QApplication.instance()
+        assert app is not None
+        app_cast = cast(QApplication, app)
+        app_cast.setQuitOnLastWindowClosed(not checked)
+
+        # Need availability check before creating — never create when host absent.
+        try:
+            from uxplay_gui.ui.tray import TrayController, is_tray_available
+
+            if checked:
+                if is_tray_available() and self._tray_controller is None:
+                    self._tray_controller = TrayController(self, app_cast)
+                    try:
+                        cast(object, self._tray_controller).update_state(  # type: ignore[attr-defined]
+                            self._state, self.client_label.text()
+                        )
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+            else:
+                if self._tray_controller is not None:
+                    try:
+                        cast(object, self._tray_controller).destroy()  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+                    self._tray_controller = None
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _quit_from_tray(self) -> None:
+        """Quit requested from the tray menu (stop UxPlay and exit)."""
+        if self._supervisor is not None and self._supervisor.is_running():
+            answer = QMessageBox.question(
+                self,
+                "Stop UxPlay?",
+                "UxPlay is still running. Stop it and quit?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self._tray_quit_requested = False
+                return
+            self._supervisor.stop()
+        self._tray_quit_requested = True
+        self._save_settings()
+        if self._tray_controller is not None:
+            try:
+                cast(object, self._tray_controller).destroy()  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001, S110
+                pass
+            self._tray_controller = None
+        app = QApplication.instance()
+        if app is not None:
+            cast(QApplication, app).quit()
+        else:
+            self.close()
+
+    # -- theme live update (SPEC §3.10, PLAN §1.3) ---------------------
+
+    def _setup_theme_live_update(self) -> None:
+        """Connect ``colorSchemeChanged`` to ``StatusDot.update`` so the dot
+        repaints when the system switches light/dark (SPEC §3.10). The dot
+        itself reads ``QPalette`` on every paint, so no hardcoded colors
+        need updating — just a repaint.
+        """
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            hints = QGuiApplication.styleHints()
+            if hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(self.status_dot.update)  # type: ignore[attr-defined,unused-ignore]
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     # -- settings persistence ----------------------------------------------
 
@@ -388,12 +721,36 @@ class MainWindow(QMainWindow):
         event = classify(line)
         self._state = fold(self._state, event)
         self._apply_state()
+        if event.kind is EventKind.USING_PORTS:
+            # PLAN §1.1 — ports line drives firewall helper, NOT the state machine.
+            try:
+                from uxplay_gui.classifier import parse_ports_line
+
+                parsed = parse_ports_line(line)
+                if parsed is not None:
+                    self._firewall_ports = {"udp": list(parsed["udp"]), "tcp": list(parsed["tcp"])}
+                    self._firewall_state = ports_state(udp_ports=parsed["udp"], tcp_ports=parsed["tcp"], raw_line=line)
+                else:
+                    # Fallback to raw line parsing inside firewall module
+                    self._firewall_state = ports_state(raw_line=line)
+            except Exception:  # noqa: BLE001
+                self._firewall_state = ports_state(raw_line=line)
+            # Cache detection once per session if not already
+            if self._firewall_detail is None:
+                try:
+                    self._firewall_detail = detect_firewall()
+                except Exception:  # noqa: BLE001
+                    self._firewall_detail = {"tool": "unknown", "active": "unknown", "detail": ""}
+            self._refresh_firewall_area()
+        if event.device_id:
+            self._last_device_id = event.device_id
+            self._refresh_device_area()
         if event.kind is EventKind.PIN_ANNOUNCED and event.pin:
             self.pin_display.setText(event.pin)
             self.pin_display.show()
-        elif event.kind is EventKind.CLIENT_CONNECTED and event.client:
+        elif event.kind is EventKind.CLIENT_CONNECTING and event.client:
             self.client_label.setText(f"Connected: {event.client}")
-        elif event.kind is EventKind.CLIENT_DISCONNECTED:
+        elif event.kind is EventKind.CONNECTION_CLOSED:
             self.client_label.setText("No client connected.")
             self.pin_display.hide()
         elif event.kind is EventKind.UNKNOWN_OPTION:
@@ -416,6 +773,14 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(
             "UxPlay" if self._state == ServerState.STOPPED else f"UxPlay — {self._state.name.lower()}"
         )
+        # Keep tray tooltip / toggle text in sync (enhancement only; no tray → no-op).
+        if self._tray_controller is not None:
+            try:
+                cast(object, self._tray_controller).update_state(  # type: ignore[attr-defined]
+                    self._state, self.client_label.text()
+                )
+            except Exception:  # noqa: BLE001, S110
+                pass
 
     # -- log / diagnostics --------------------------------------------------
 
@@ -427,11 +792,56 @@ class MainWindow(QMainWindow):
         options, raw_lines = self._build_rc_options()
         rc_text = render(options, raw_lines)
         text = format_diagnostics(env, redact_rc_text(rc_text))
+        # SPEC.md §3.4 — XWayland fallback diagnostic, honoured when
+        # QT_QPA_PLATFORM is user-forced.
+        try:
+            app = QApplication.instance()
+            platform_name = app.platformName() if app is not None else ""  # type: ignore[attr-defined]
+            diag = xwayland_diagnostic(self._session, platform_name)
+            if diag:
+                text += f"\n{diag}\n"
+        except Exception:  # noqa: BLE001, S110
+            pass
+        # PLAN.md §1.4 — platform theme detection via QIcon.themeName().
+        try:
+            from uxplay_gui.ui.theme import has_platform_theme
+
+            theme = "active" if has_platform_theme() else "fallback (no platform theme)"
+            text += f"\nplatform_theme={theme}\n"
+        except Exception:  # noqa: BLE001, S110
+            pass
         QApplication.clipboard().setText(text)
 
     # -- window lifecycle -----------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        # Tray quit path bypasses hide-on-close.
+        if self._tray_quit_requested:
+            self._tray_quit_requested = False
+        else:
+            # Hide to tray instead of quitting when opt-in and host available.
+            try:
+                from uxplay_gui.ui.tray import is_tray_available
+
+                opted_in = bool(self._settings.value("tray_opt_in", False))
+                controller = getattr(self, "_tray_controller", None)
+                if opted_in and controller is not None and is_tray_available():
+                    try:
+                        visible = cast(object, controller).is_visible()  # type: ignore[attr-defined]
+                        should_hide = bool(visible)
+                    except Exception:  # noqa: BLE001
+                        should_hide = True
+                    # Offscreen-mocked case: controller exists but isVisible may be
+                    # False; still hide if we are opted-in and host is (mock-)available.
+                    if not should_hide:
+                        should_hide = True
+                    if should_hide:
+                        event.ignore()
+                        self.hide()
+                        return
+            except Exception:  # noqa: BLE001, S110
+                pass
+
         if self._supervisor is not None and self._supervisor.is_running():
             answer = QMessageBox.question(
                 self,
@@ -443,4 +853,12 @@ class MainWindow(QMainWindow):
                 return
             self._supervisor.stop()
         self._save_settings()
+        # Tear down tray when actually quitting.
+        controller = getattr(self, "_tray_controller", None)
+        if controller is not None:
+            try:
+                cast(object, controller).destroy()  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001, S110
+                pass
+            self._tray_controller = None
         event.accept()

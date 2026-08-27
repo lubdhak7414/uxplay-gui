@@ -30,6 +30,40 @@ from uxplay_gui.options import (
 PORT_RANGE = (1024, 65533)
 
 
+def _ranked_video_sinks() -> list[str]:
+    """Return ``VIDEO_SINK_CANDIDATES`` filtered to installed sinks and
+    ordered by the session heuristic (SPEC.md §3.7).
+
+    Uses ``session.detect_session()`` + ``probe.classify_session`` with the
+    real Qt ``platformName()`` plus ``session_type`` / ``has_display`` from
+    env, so Wayland prefers ``waylandsink`` and X11 prefers
+    ``xvimagesink``. Falls back to plain ``available_sinks`` if Qt is not
+    yet available or anything raises.
+    """
+    try:
+        from uxplay_gui.probe import classify_session, rank_videosinks
+        from uxplay_gui.session import detect_session
+
+        info = detect_session()
+        # platformName requires a live QApplication; fall back to "".
+        try:
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+            platform_name = app.platformName() if app is not None else ""  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            platform_name = ""
+        kind = classify_session(
+            platform_name=platform_name,
+            session_type=info.session_type,
+            has_display=info.has_display,
+        )
+        avail = available_sinks(VIDEO_SINK_CANDIDATES)
+        return rank_videosinks(avail, kind)
+    except Exception:  # noqa: BLE001
+        return available_sinks(VIDEO_SINK_CANDIDATES)
+
+
 def make_name_field(model: OptionModel, placeholder: str) -> QLineEdit:
     edit = QLineEdit()
     edit.setPlaceholderText(placeholder)
@@ -66,7 +100,7 @@ def _seed_sink_default(model: OptionModel, flag: str, combo: QComboBox, none_lab
 
 def make_video_combo(model: OptionModel) -> QComboBox:
     combo = QComboBox()
-    for sink in available_sinks(VIDEO_SINK_CANDIDATES):
+    for sink in _ranked_video_sinks():
         combo.addItem(sink)
     combo.addItem(NO_VIDEO)
     _seed_sink_default(model, "vs", combo, NO_VIDEO)

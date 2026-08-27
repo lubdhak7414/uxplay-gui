@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from uxplay_gui.singleinstance import SingleInstanceGuard
@@ -22,6 +23,10 @@ def main() -> int:
     if "--diagnostics" in sys.argv:
         return _print_diagnostics()
 
+    # SPEC.md §3.8 — Wayland compositors associate the window with the
+    # .desktop entry via this name. Call before window creation (and via
+    # QGuiApplication for the static Wayland path).
+    QGuiApplication.setDesktopFileName("uxplay-gui")
     app = QApplication(sys.argv)
     app.setApplicationName("UxPlay")
     app.setDesktopFileName("uxplay-gui")

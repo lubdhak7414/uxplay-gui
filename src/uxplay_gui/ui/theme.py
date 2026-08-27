@@ -14,6 +14,25 @@ from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication
 
 
+def has_platform_theme() -> bool:
+    """Whether a QPlatformTheme is active (PLAN.md §1.4).
+
+    Must be called *after* constructing ``QApplication``. Returns True
+    iff ``QIcon.themeName() != ""`` (or equivalently the style is not
+    the fallback ``"fusion"``). Do not use ``QT_QPA_PLATFORMTHEME`` for
+    this — on a default KDE Plasma session that variable is unset yet
+    the theme still resolves via ``XDG_CURRENT_DESKTOP``.
+    """
+    from PySide6.QtGui import QIcon
+
+    return QIcon.themeName() != ""
+
+
+def detect_platform_theme_after_app() -> bool:
+    """Alias of :func:`has_platform_theme` for the name the Lane D spec uses."""
+    return has_platform_theme()
+
+
 def is_dark() -> bool:
     hints = QGuiApplication.styleHints()
     scheme = hints.colorScheme()

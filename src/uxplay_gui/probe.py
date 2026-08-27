@@ -168,3 +168,15 @@ def rank_videosinks(available_sinks: list[str], session: str) -> list[str]:
     ranked = [s for s in order if s in available_sinks]
     remaining = [s for s in available_sinks if s not in ranked]
     return ranked + remaining
+
+
+def ranked_video_sinks(session: str) -> list[str]:
+    """Convenience: ``available(VIDEO_SINK_CANDIDATES)`` ordered for *session*.
+
+    Thin wrapper so call sites and tests can spell
+    ``ranked_video_sinks("wayland")`` instead of threading the available
+    list manually. ``session`` is one of ``"wayland"``,
+    ``"xwayland_fallback"``, ``"x11"``, ``"headless"`` (else headless).
+    """
+    sinks = available(VIDEO_SINK_CANDIDATES)
+    return rank_videosinks(sinks, session)
