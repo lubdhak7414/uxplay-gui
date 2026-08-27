@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.anomalyco.uxplay-gui</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LGPL-3.0-or-later</project_license>
+  <name>UxPlay GUI</name>
+  <summary>Desktop front end for the UxPlay AirPlay mirroring server</summary>
+  <description>
+    <p>
+      UxPlay GUI is a PySide6 desktop front end for UxPlay, the open-source
+      AirPlay mirroring and audio-streaming server. It writes a single config
+      file and supervises one UxPlay process — a launcher with a preferences
+      form, not a reimplementation of the server.
+    </p>
+    <p>
+      The GUI parses <code>uxplay -h</code> at runtime so new options appear
+      without code changes, probes <code>gst-inspect-1.0</code> for installed
+      GStreamer sinks and decoders, and derives running state from
+      UxPlay&apos;s stdout (launched via <code>stdbuf -oL</code>).
+    </p>
+    <p>Desktop integration:</p>
+    <ul>
+      <li><em>KDE Plasma</em> — works zero-config. Qt picks the Breeze platform theme from <code>XDG_CURRENT_DESKTOP</code> automatically.</li>
+      <li><em>GNOME</em> — install <code>qt6-wayland</code> for a native Wayland session. For icons and a matching light/dark palette with nothing extra, launch with <code>QT_QPA_PLATFORMTHEME=gtk3</code> (uses <code>libqgtk3.so</code> already in <code>qt6-base</code>). <code>qt6ct</code> is an alternative.</li>
+      <li><em>XFCE</em> — same as GNOME: <code>QT_QPA_PLATFORMTHEME=gtk3</code> gives themed icons without extra packages; <code>qt6ct</code> is the configurable alternative.</li>
+      <li><em>Hyprland / wlroots</em> — native Wayland via <code>qt6-wayland</code>; tiling hint for the GStreamer video window is shown in-app with a copyable <code>windowrulev2 = float, class:^(uxplay)$</code> example. No decorations are assumed; the window survives with none.</li>
+    </ul>
+    <p>
+      Networking is detection-only: the GUI never runs <code>sudo</code>. It
+      shows copy-pasteable firewall commands for the ports actually bound
+      (<code>35000-35002/tcp+udp</code> plus <code>5353/udp</code> for mDNS at
+      <code>224.0.0.251</code>/<code>ff02::fb</code>) and detects whether mDNS
+      is provided by <code>avahi-daemon</code> or <code>systemd-resolved</code>.
+    </p>
+    <p>
+      Unknown or future options are never a blocker: the raw-options box at the
+      bottom of the Advanced page appends verbatim lines to the generated
+      config file. If an option is missing or mis-rendered, paste it there and
+      it works — this is also the documented answer to “please add option X.”
+    </p>
+  </description>
+  <launchable type="desktop-id">uxplay-gui.desktop</launchable>
+  <provides>
+    <binary>uxplay-gui</binary>
+  </provides>
+  <icon type="stock">uxplay-gui</icon>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>airplay</keyword>
+    <keyword>mirroring</keyword>
+    <keyword>iphone</keyword>
+    <keyword>ipad</keyword>
+    <keyword>screen</keyword>
+    <keyword>cast</keyword>
+    <keyword>uxplay</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/anomalyco/uxplay-gui</url>
+  <url type="bugtracker">https://github.com/anomalyco/uxplay-gui/issues</url>
+  <url type="vcs-browser">https://github.com/anomalyco/uxplay-gui</url>
+  <url type="help">https://github.com/anomalyco/uxplay-gui#readme</url>
+  <developer id="io.github.anomalyco">
+    <name>Safwan Usaid Lubdhak</name>
+  </developer>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Simple page — start/stop, the six core options, status, and log</caption>
+      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/simple.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Advanced page — groups plus raw-options box (answers “please add option X”)</caption>
+      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/advanced.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.1.0" date="2026-08-27">
+      <description>
+        <p>Initial packaged release. Full classifier, allow/block via deviceID, three-state firewall helper (contiguous / discrete bare-p / generic), mDNS detection, session-aware sink ranking, Hyprland hint, opt-in tray, and palette-derived dark/light handling.</p>
+      </description>
+    </release>
+  </releases>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <branding>
+    <color type="primary" scheme_preference="light">#3584e4</color>
+    <color type="primary" scheme_preference="dark">#62a0ea</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=UxPlay
+GenericName=AirPlay Mirroring Server
+Comment=Receive screen mirroring and audio from iPhone, iPad, and Mac
+Exec=uxplay-gui
+Icon=uxplay-gui
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=airplay;mirroring;iphone;ipad;screen;cast;
+StartupNotify=true
+StartupWMClass=uxplay-gui
+SingleMainWindow=true
