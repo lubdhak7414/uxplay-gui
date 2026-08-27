@@ -34,14 +34,15 @@ from uxplay_gui.option_widgets import (
     make_name_field,
     make_pin_row,
     make_port_row,
+    make_record_row,
     make_video_combo,
 )
 
-# These six are built by option_widgets' shared factories (bound the exact
+# These seven are built by option_widgets' shared factories (bound the exact
 # same way the Simple page binds them) rather than by the generic
 # widget-from-arity dispatch below, so the two pages can never disagree
 # about what a value means (PLAN.md S:1.7).
-_SHARED_FLAGS = frozenset({"n", "nh", "pin", "vs", "as", "p"})
+_SHARED_FLAGS = frozenset({"n", "nh", "pin", "vs", "as", "p", "mp4"})
 
 _INT_SPINBOX_RANGE = (0, 999_999)
 _GENERIC_LINE_EDIT_MAX_WIDTH = 320
@@ -165,12 +166,19 @@ def _make_shared_widget(flag: str, model: OptionModel) -> QWidget:
         return make_video_combo(model)
     if flag == "as":
         return make_audio_combo(model)
-    assert flag == "p"
-    checkbox, spin = make_port_row(model, 35000)
+    if flag == "p":
+        checkbox, spin = make_port_row(model, 35000)
+        row = QWidget()
+        row_layout = QFormLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addRow(checkbox, spin)
+        return row
+    assert flag == "mp4"
+    checkbox, edit = make_record_row(model)
     row = QWidget()
     row_layout = QFormLayout(row)
     row_layout.setContentsMargins(0, 0, 0, 0)
-    row_layout.addRow(checkbox, spin)
+    row_layout.addRow(checkbox, edit)
     return row
 
 
@@ -186,8 +194,10 @@ def _build_group_boxes(options: list[OptionSpec], model: OptionModel) -> list[QG
     for spec in options:
         if spec.flag in advanced_groups.EXCLUDED_FLAGS:
             continue
-        widget = _make_shared_widget(spec.flag, model) if spec.flag in _SHARED_FLAGS else (
-            _make_generic_widget(spec, model)
+        widget = (
+            _make_shared_widget(spec.flag, model)
+            if spec.flag in _SHARED_FLAGS
+            else (_make_generic_widget(spec, model))
         )
         widget.setToolTip(spec.description)
         group = advanced_groups.group_for(spec.flag)
@@ -242,7 +252,7 @@ class AdvancedPage(QWidget):
                 "Option auto-detection failed, so this page shows only the raw-options box "
                 "below. Nothing is broken: paste any uxplay flag there (without the leading "
                 "dash) and it still works. Please file an issue with the output of "
-                "\"Copy diagnostics\" attached."
+                '"Copy diagnostics" attached.'
             )
             banner.setWordWrap(True)
             banner.setStyleSheet("QLabel { padding: 8px; }")
@@ -314,6 +324,7 @@ class AdvancedPage(QWidget):
                     collapsed = bool(settings.value(key, False))
                     box.setCheckable(True)
                     box.setChecked(not collapsed)
+
                     # When unchecked, hide rows (checked==expanded)
                     def _make_toggler(b: QGroupBox, k: str) -> object:
                         def _toggle(checked: bool) -> None:
@@ -392,30 +403,42 @@ class AdvancedPage(QWidget):
             if fb is not None and hasattr(fb, "edit"):
                 query = getattr(fb, "edit").text().strip().lower()  # noqa: B009
             elif fb is not None and hasattr(fb, "text"):
-                query = getattr(fb, "text")().strip().lower() if callable(getattr(fb, "text")) else str(getattr(fb, "text")).strip().lower()  # noqa: B009
-            # Show all if empty
+                query = (
+                    fb.text().strip().lower() if callable(fb.text) else str(fb.text).strip().lower()
+                )
+            # Show all if empty — but respect persisted collapsed state
             if not query:
-                for _spec, widget, _group in self._row_entries:
-                    widget.setVisible(True)
-                    # label
-                    for box in self._group_boxes:
-                        for child in box.children():
-                            if isinstance(child, QFormLayout):
-                                for r in range(child.rowCount()):
-                                    fi = child.itemAt(r, QFormLayout.ItemRole.FieldRole)
-                                    if fi and fi.widget() is widget:
-                                        lab = child.itemAt(r, QFormLayout.ItemRole.LabelRole)
-                                        if lab and lab.widget():
-                                            lab.widget().setVisible(True)  # type: ignore[union-attr]
-                                        break
-                    # group boxes themselves — respect collapsed state still
-                    # (if box is checkable and unchecked, keep rows hidden)
+                try:
+                    _s: QSettings | None = QSettings(paths.SETTINGS_ORG, paths.SETTINGS_APP)
+                except Exception:  # noqa: BLE001
+                    _s = None
                 for box in self._group_boxes:
-                    # Only hide box if its form has zero visible rows after filter — but with empty query, show all
-                    if box.isCheckable() and not box.isChecked():
-                        # collapsed: keep hidden rows as before, but box itself visible
-                        pass
+                    # Use persisted collapsed value, not current checked (which may have been auto-expanded during filter)
+                    if _s is not None:
+                        try:
+                            collapsed = bool(_s.value(f"group_collapsed/{box.title()}", False))
+                            is_expanded = not collapsed
+                        except Exception:  # noqa: BLE001
+                            is_expanded = box.isChecked() if box.isCheckable() else True
+                    else:
+                        is_expanded = box.isChecked() if box.isCheckable() else True
+                    # Restore checked without triggering persistence (it already reflects persisted)
+                    if box.isCheckable() and box.isChecked() != is_expanded:
+                        box.blockSignals(True)
+                        box.setChecked(is_expanded)
+                        box.blockSignals(False)
                     box.setVisible(True)
+                    for child in box.children():
+                        if isinstance(child, QFormLayout):
+                            form = child
+                            for r in range(form.rowCount()):
+                                lab = form.itemAt(r, QFormLayout.ItemRole.LabelRole)
+                                fld = form.itemAt(r, QFormLayout.ItemRole.FieldRole)
+                                if lab and lab.widget():
+                                    lab.widget().setVisible(is_expanded)  # type: ignore[union-attr]
+                                if fld and fld.widget():
+                                    fld.widget().setVisible(is_expanded)  # type: ignore[union-attr]
+                            break
                 if self._filter_no_results:
                     self._filter_no_results.hide()
                 return
@@ -475,8 +498,11 @@ class AdvancedPage(QWidget):
                 else:
                     box.setVisible(True)
                     # Ensure box is expanded when filter active (so results visible)
+                    # Don't persist this auto-expand: block signals so QSettings not overwritten
                     if box.isCheckable() and not box.isChecked():
+                        box.blockSignals(True)
                         box.setChecked(True)
+                        box.blockSignals(False)
 
             if self._filter_no_results:
                 self._filter_no_results.setVisible(not visible_any)

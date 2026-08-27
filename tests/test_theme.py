@@ -110,7 +110,9 @@ def test_status_dot_uses_palette_not_hardcoded(qtbot) -> None:  # type: ignore[n
     # Source must not contain hardcoded color literals
     from pathlib import Path
 
-    text = (Path(__file__).parent.parent / "src" / "uxplay_gui" / "ui" / "status_dot.py").read_text()
+    text = (
+        Path(__file__).parent.parent / "src" / "uxplay_gui" / "ui" / "status_dot.py"
+    ).read_text()
     # No hex green/red literals outside comments? Check for typical hardcoded values
     assert "palette" in text.lower()
     # Should reference Highlight / Mid roles

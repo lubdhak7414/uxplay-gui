@@ -56,7 +56,7 @@ QComboBox::drop-down {
     width: 28px;
 }
 QComboBox::down-arrow {
-    image: url(:/icons/down-arrow);
+    /* Use platform arrow — no custom image; url(:/icons/…) requires a .qrc which we don't ship */
     width: 12px;
     height: 12px;
 }

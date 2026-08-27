@@ -27,9 +27,7 @@ def redact_rc_line(line: str) -> str:
 
 def redact_rc_text(text: str) -> str:
     lines = text.splitlines()
-    return "\n".join(
-        line if line.startswith("#") else redact_rc_line(line) for line in lines
-    )
+    return "\n".join(line if line.startswith("#") else redact_rc_line(line) for line in lines)
 
 
 ENV_VARS = (

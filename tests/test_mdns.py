@@ -133,7 +133,10 @@ def test_detect_mdns_both_inactive_not_available() -> None:
         info = detect_mdns()
         assert info["available"] is False
         assert info["backend"] == "unknown"
-        assert "avahi-daemon" in str(info["command_suggestion"]) or "avahi" in str(info["command_suggestion"]).lower()
+        assert (
+            "avahi-daemon" in str(info["command_suggestion"])
+            or "avahi" in str(info["command_suggestion"]).lower()
+        )
 
 
 def test_detect_mdns_command_suggestion_contains_avahi() -> None:
@@ -172,7 +175,10 @@ def test_detect_mdns_suggests_pacman_when_avahi_missing() -> None:
 
     with patch("shutil.which", side_effect=which), patch("subprocess.run", side_effect=fake_run):
         info = detect_mdns()
-        assert "pacman" in str(info["command_suggestion"]) or "avahi" in str(info["command_suggestion"]).lower()
+        assert (
+            "pacman" in str(info["command_suggestion"])
+            or "avahi" in str(info["command_suggestion"]).lower()
+        )
 
 
 def test_detect_mdns_firewalld_suggestion_when_firewalld_present() -> None:
@@ -195,7 +201,9 @@ def test_detect_mdns_firewalld_suggestion_when_firewalld_present() -> None:
     with patch("shutil.which", side_effect=which), patch("subprocess.run", side_effect=fake_run):
         info = detect_mdns()
         assert info["available"] is True
-        assert "firewall-cmd" in str(info["command_suggestion"]) or "5353" in str(info["command_suggestion"])
+        assert "firewall-cmd" in str(info["command_suggestion"]) or "5353" in str(
+            info["command_suggestion"]
+        )
 
 
 def test_detect_mdns_missing_busctl_and_systemctl_degrades_unknown() -> None:

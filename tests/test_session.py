@@ -17,6 +17,7 @@ from uxplay_gui.session import (
 
 # -- helpers ---------------------------------------------------------------
 
+
 def _clear_session_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for var in (
         "XDG_SESSION_TYPE",
@@ -57,7 +58,9 @@ def test_detect_session_wayland_x11_tty_normalized(monkeypatch: pytest.MonkeyPat
     assert detect_session().session_type == "generic"
 
 
-def test_detect_session_colon_separated_uppercase_membership(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_detect_session_colon_separated_uppercase_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _clear_session_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
     info = detect_session()
@@ -116,13 +119,26 @@ def test_tty_no_display_headless(monkeypatch: pytest.MonkeyPatch) -> None:
     info = detect_session()
     assert info.session_type == "tty"
     assert info.has_display is False
-    assert classify_session(platform_name="xcb", session_type=info.session_type, has_display=info.has_display) == "headless"
-    assert classify_session(platform_name="wayland", session_type=info.session_type, has_display=info.has_display) == "headless"
+    assert (
+        classify_session(
+            platform_name="xcb", session_type=info.session_type, has_display=info.has_display
+        )
+        == "headless"
+    )
+    assert (
+        classify_session(
+            platform_name="wayland", session_type=info.session_type, has_display=info.has_display
+        )
+        == "headless"
+    )
     # tty with display (unlikely but) -> not headless, falls to x11 via classify_session else
     monkeypatch.setenv("DISPLAY", ":0")
     info2 = detect_session()
     assert info2.has_display is True
-    assert classify_session(platform_name="xcb", session_type=info2.session_type, has_display=True) == "x11"
+    assert (
+        classify_session(platform_name="xcb", session_type=info2.session_type, has_display=True)
+        == "x11"
+    )
 
 
 def test_honor_qt_qpa_platform(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -277,4 +293,3 @@ def test_probe_ranked_video_sinks_wrapper_matches_session(monkeypatch: pytest.Mo
 
     assert probe_ranked("wayland") == ranked_video_sinks("wayland")
     assert probe_ranked("x11") == ranked_video_sinks("x11")
-

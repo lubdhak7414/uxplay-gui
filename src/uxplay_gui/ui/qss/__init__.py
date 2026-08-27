@@ -33,14 +33,33 @@ def load_qss() -> str:
         return ""
 
 
+_LAST_APPLIED: str = ""
+
+
 def apply_qss(app: QApplication) -> None:
-    """Apply QSS to *app*; on any error leave stylesheet unchanged."""
+    """Apply QSS to *app*; on any error leave stylesheet unchanged.
+
+    Idempotent: repeated calls (e.g. on colorSchemeChanged) replace the
+    previous QSS rather than appending duplicates.
+    """
+    global _LAST_APPLIED
     qss = load_qss()
     if not qss.strip():
         return
     try:
-        # Preserve any existing stylesheet (platform plugin may have set one)
         existing = app.styleSheet()
-        app.setStyleSheet((existing + "\n" + qss) if existing else qss)
+        # If we have applied before, remove the previous copy before re-adding
+        if _LAST_APPLIED and _LAST_APPLIED in existing:
+            existing = existing.replace(_LAST_APPLIED, "").strip()
+            # Clean up stray newlines left by replace
+            while "\n\n" in existing:
+                existing = existing.replace("\n\n", "\n")
+        # Don't double-apply if already present
+        if qss in existing:
+            _LAST_APPLIED = qss
+            return
+        new_sheet = (existing + "\n" + qss) if existing.strip() else qss
+        app.setStyleSheet(new_sheet)
+        _LAST_APPLIED = qss
     except Exception:  # noqa: BLE001, S110
         pass

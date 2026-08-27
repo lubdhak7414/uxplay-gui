@@ -39,7 +39,9 @@ def build_advanced_options(
     return result
 
 
-def import_into_model(values: dict[str, str], options: list[OptionSpec], model: OptionModel) -> None:
+def import_into_model(
+    values: dict[str, str], options: list[OptionSpec], model: OptionModel
+) -> None:
     """One-shot import (SPEC.md S:9.4): translate a flag->argument dict, as
     produced by `rcfile.read()` from a user's pre-existing rc file, into
     `OptionModel` state — reconstructing the presence convention each
@@ -62,8 +64,8 @@ def import_into_model(values: dict[str, str], options: list[OptionSpec], model: 
 # Used only in degraded mode (SPEC.md S:9.1), when `helpdoc.run_and_parse`
 # returned [] and there is no real OptionSpec table to drive Advanced-page
 # generation from. The Simple page still needs *some* arity classification
-# for its six hardcoded flags so `build_advanced_options` can still emit
-# them correctly.
+# for its seven hardcoded flags so `build_advanced_options` can still emit
+# them correctly (mp4 is OPTIONAL, same as its real help arity).
 SIMPLE_FALLBACK_SPECS = [
     OptionSpec("n", "", Arity.REQUIRED),
     OptionSpec("nh", "", Arity.NONE),
@@ -71,4 +73,5 @@ SIMPLE_FALLBACK_SPECS = [
     OptionSpec("vs", "", Arity.REQUIRED),
     OptionSpec("as", "", Arity.REQUIRED),
     OptionSpec("p", "", Arity.REQUIRED),
+    OptionSpec("mp4", "", Arity.OPTIONAL),
 ]

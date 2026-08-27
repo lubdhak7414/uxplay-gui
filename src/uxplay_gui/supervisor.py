@@ -48,7 +48,7 @@ def find_stale_uxplay_pid() -> int | None:
         return None
     try:
         pid = int(path.read_text().strip())
-    except (ValueError, OSError):
+    except ValueError, OSError:
         return None
     comm_path = Path(f"/proc/{pid}/comm")
     try:
@@ -113,9 +113,7 @@ class Supervisor(QObject):
         return int(self._proc.processId())
 
     def _drain(self) -> None:
-        chunk = bytes(self._proc.readAllStandardOutput().data()).decode(
-            "utf-8", errors="replace"
-        )
+        chunk = bytes(self._proc.readAllStandardOutput().data()).decode("utf-8", errors="replace")
         self._buffer += chunk
         while "\n" in self._buffer:
             line, self._buffer = self._buffer.split("\n", 1)
@@ -130,6 +128,4 @@ class Supervisor(QObject):
 
     def _on_error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
-            self.startFailed.emit(
-                f"Could not start {self._stdbuf_bin!r} / {self._uxplay_bin!r}"
-            )
+            self.startFailed.emit(f"Could not start {self._stdbuf_bin!r} / {self._uxplay_bin!r}")

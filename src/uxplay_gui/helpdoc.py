@@ -148,7 +148,7 @@ def _options_from_cache(cached: object) -> list[OptionSpec] | None:
             OptionSpec(o["flag"], o["description"], Arity(o["arity"]), tuple(o["enum_values"]))
             for o in cached
         ]
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return None
 
 
@@ -176,7 +176,7 @@ def run_and_parse(uxplay_bin: str) -> list[OptionSpec]:
         proc = subprocess.run(
             [uxplay_bin, "-h"], capture_output=True, text=True, timeout=10, check=False
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return []
     options = parse(proc.stdout)
     if not is_plausible(options):

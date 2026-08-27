@@ -336,7 +336,9 @@ def test_quit_from_tray_stops_and_quits(
     # Mock QMessageBox.question to Yes
     monkeypatch.setattr(
         "uxplay_gui.ui.main_window.QMessageBox.question",
-        lambda *a, **k: __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes,
+        lambda *a, **k: (
+            __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes
+        ),
     )
     # Patch app.quit to capture
     app = QApplication.instance()
@@ -359,7 +361,15 @@ def test_quit_from_tray_stops_and_quits(
 def test_qt_free_modules_still_qt_free() -> None:
     from pathlib import Path
 
-    for mod in ("helpdoc.py", "rcfile.py", "probe.py", "classifier.py", "firewall.py", "mdns.py", "session.py"):
+    for mod in (
+        "helpdoc.py",
+        "rcfile.py",
+        "probe.py",
+        "classifier.py",
+        "firewall.py",
+        "mdns.py",
+        "session.py",
+    ):
         text = (Path(__file__).parent.parent / "src" / "uxplay_gui" / mod).read_text()
         assert "from PySide6" not in text, mod
         assert "import PySide6" not in text, mod

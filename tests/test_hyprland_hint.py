@@ -41,7 +41,9 @@ def _patch_mainwindow_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("uxplay_gui.ui.main_window.helpdoc.run_and_parse", lambda _: [])
 
 
-def test_hyprland_hint_shown_when_hyprland(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_hint_shown_when_hyprland(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     _patch_mainwindow_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
     # ensure not dismissed
@@ -58,7 +60,9 @@ def test_hyprland_hint_shown_when_hyprland(monkeypatch: pytest.MonkeyPatch, qtbo
     window.close()
 
 
-def test_hyprland_hint_hidden_when_not_hyprland(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_hint_hidden_when_not_hyprland(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     _patch_mainwindow_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     fake_settings.setValue("hyprland_hint_dismissed", False)
@@ -68,7 +72,9 @@ def test_hyprland_hint_hidden_when_not_hyprland(monkeypatch: pytest.MonkeyPatch,
     window.close()
 
 
-def test_hyprland_hint_hidden_when_dismissed(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_hint_hidden_when_dismissed(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     _patch_mainwindow_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
     fake_settings.setValue("hyprland_hint_dismissed", True)
@@ -78,7 +84,9 @@ def test_hyprland_hint_hidden_when_dismissed(monkeypatch: pytest.MonkeyPatch, qt
     window.close()
 
 
-def test_hyprland_hint_dismiss_persists_via_qsettings(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_hint_dismiss_persists_via_qsettings(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     _patch_mainwindow_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "Hyprland")
     fake_settings.setValue("hyprland_hint_dismissed", False)
@@ -92,7 +100,9 @@ def test_hyprland_hint_dismiss_persists_via_qsettings(monkeypatch: pytest.Monkey
     window.close()
 
 
-def test_hyprland_detection_colon_separated(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_detection_colon_separated(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     _patch_mainwindow_env(monkeypatch)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "ubuntu:Hyprland")
     fake_settings.setValue("hyprland_hint_dismissed", False)
@@ -102,7 +112,9 @@ def test_hyprland_detection_colon_separated(monkeypatch: pytest.MonkeyPatch, qtb
     window.close()
 
 
-def test_hyprland_hint_never_writes_hyprland_conf(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:  # type: ignore[no-untyped-def]
+def test_hyprland_hint_never_writes_hyprland_conf(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:  # type: ignore[no-untyped-def]
     """Information only — code path must never touch hyprland.conf."""
 
     _patch_mainwindow_env(monkeypatch)

@@ -196,7 +196,7 @@ def classify(line: str) -> Event:
     if m:
         try:
             sec = int(m.group("seconds"))
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             sec = None
         return Event(EventKind.SECONDS_SINCE_FEEDBACK, line, seconds=sec)
 
@@ -256,7 +256,7 @@ def classify(line: str) -> Event:
         if m2 is not None:
             try:
                 sock = int(m2.group("fd"))
-            except (ValueError, IndexError):
+            except ValueError, IndexError:
                 sock = None
         return Event(EventKind.CONNECTION_CLOSED, line, socket_fd=sock)
 

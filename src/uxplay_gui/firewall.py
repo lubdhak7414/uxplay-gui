@@ -293,7 +293,7 @@ def _run(cmd: list[str], timeout: float = 3.0) -> subprocess.CompletedProcess[st
             timeout=timeout,
             check=False,
         )
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+    except FileNotFoundError, OSError, subprocess.TimeoutExpired:
         return None
 
 
@@ -347,7 +347,11 @@ def _detect_nft() -> dict[str, object] | None:
     out = (result.stdout + result.stderr).strip()
     low = out.lower()
     if "permission" in low or "operation not permitted" in low:
-        return {"tool": "nft", "active": "unknown", "detail": "permission denied — run with sudo to inspect ruleset"}
+        return {
+            "tool": "nft",
+            "active": "unknown",
+            "detail": "permission denied — run with sudo to inspect ruleset",
+        }
     if result.returncode == 0:
         # Success means nft is present. Whether a ruleset is active is ambiguous
         # without root, so we report unknown rather than guessing.

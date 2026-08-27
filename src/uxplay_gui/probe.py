@@ -95,7 +95,7 @@ def _gst_inspect_version() -> str:
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return ""
     return proc.stdout.strip()
 
@@ -117,7 +117,7 @@ def installed_elements() -> set[str]:
         proc = subprocess.run(
             ["gst-inspect-1.0"], capture_output=True, text=True, timeout=10, check=False
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return set()
     names = extract_element_names(proc.stdout)
     _cache.write(cache_path, sorted(names))

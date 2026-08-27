@@ -21,7 +21,7 @@ def cache_dir() -> Path:
 def read(path: Path) -> object | None:
     try:
         return json.loads(path.read_text())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
 
 

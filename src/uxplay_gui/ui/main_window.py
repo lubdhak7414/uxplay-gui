@@ -289,7 +289,9 @@ class MainWindow(QMainWindow):
         font = self.start_stop_button.font()
         font.setPointSize(font.pointSize() + 2)
         self.start_stop_button.setFont(font)
-        self.start_stop_button.setIcon(icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
+        self.start_stop_button.setIcon(
+            icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay)
+        )
         self.start_stop_button.clicked.connect(self._on_start_stop_clicked)
 
         self.status_dot = StatusDot()
@@ -391,11 +393,15 @@ class MainWindow(QMainWindow):
         firewall_cmd_layout.setContentsMargins(0, 0, 0, 0)
         self.firewall_cmd_label = QLabel("")
         self.firewall_cmd_label.setWordWrap(True)
-        self.firewall_cmd_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.firewall_cmd_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.firewall_cmd_label.setStyleSheet("QLabel { font-family: monospace; }")
         firewall_cmd_layout.addWidget(self.firewall_cmd_label, stretch=1)
         self.firewall_copy_button = QPushButton("Copy firewall commands")
-        self.firewall_copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.firewall_copy_button.setIcon(
+            icon("edit-copy", QStyle.StandardPixmap.SP_DialogSaveButton)
+        )
         self.firewall_copy_button.clicked.connect(self._on_copy_firewall_clicked)
         firewall_cmd_layout.addWidget(self.firewall_copy_button)
         layout.addWidget(firewall_cmd_row)
@@ -455,7 +461,11 @@ class MainWindow(QMainWindow):
                 self._firewall_detail = {"tool": "unknown", "active": "unknown", "detail": ""}
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
         # Show as one copyable block; spec example joins with && for contiguous, but discrete needs lines.
-        joined = " && ".join(cmds) if self._firewall_state is FirewallState.CONTIGUOUS else "\n".join(cmds)
+        joined = (
+            " && ".join(cmds)
+            if self._firewall_state is FirewallState.CONTIGUOUS
+            else "\n".join(cmds)
+        )
         # Append firewall tool status when known
         tool = str(self._firewall_detail.get("tool", "unknown"))
         active = self._firewall_detail.get("active", "unknown")
@@ -469,7 +479,11 @@ class MainWindow(QMainWindow):
     def _on_copy_firewall_clicked(self) -> None:
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
         # Spec example uses && for contiguous; keep list form identical to commands.
-        text = " && ".join(cmds) if self._firewall_state is FirewallState.CONTIGUOUS else "\n".join(cmds)
+        text = (
+            " && ".join(cmds)
+            if self._firewall_state is FirewallState.CONTIGUOUS
+            else "\n".join(cmds)
+        )
         QApplication.clipboard().setText(text)
         self.statusBar().showMessage("Copied firewall commands", 3000)
 
@@ -478,7 +492,12 @@ class MainWindow(QMainWindow):
             try:
                 self._mdns_info = detect_mdns()
             except Exception:  # noqa: BLE001
-                self._mdns_info = {"available": False, "backend": "unknown", "detail": "", "command_suggestion": "sudo ufw allow 5353/udp"}
+                self._mdns_info = {
+                    "available": False,
+                    "backend": "unknown",
+                    "detail": "",
+                    "command_suggestion": "sudo ufw allow 5353/udp",
+                }
         text = mdns_status_text(self._mdns_info)
         self.mdns_label.setText(text)
         self.mdns_label.setToolTip(str(self._mdns_info.get("detail", "")))
@@ -828,7 +847,9 @@ class MainWindow(QMainWindow):
                 parsed = parse_ports_line(line)
                 if parsed is not None:
                     self._firewall_ports = {"udp": list(parsed["udp"]), "tcp": list(parsed["tcp"])}
-                    self._firewall_state = ports_state(udp_ports=parsed["udp"], tcp_ports=parsed["tcp"], raw_line=line)
+                    self._firewall_state = ports_state(
+                        udp_ports=parsed["udp"], tcp_ports=parsed["tcp"], raw_line=line
+                    )
                 else:
                     # Fallback to raw line parsing inside firewall module
                     self._firewall_state = ports_state(raw_line=line)
@@ -870,7 +891,9 @@ class MainWindow(QMainWindow):
         self.state_label.setText(self._state.name.capitalize())
         self.statusBar().showMessage(self._state.name.capitalize())
         self.setWindowTitle(
-            "UxPlay" if self._state == ServerState.STOPPED else f"UxPlay — {self._state.name.lower()}"
+            "UxPlay"
+            if self._state == ServerState.STOPPED
+            else f"UxPlay — {self._state.name.lower()}"
         )
         # Primary button visual: running = highlight, shows Stop icon
         try:
@@ -879,18 +902,30 @@ class MainWindow(QMainWindow):
             self.start_stop_button.style().unpolish(self.start_stop_button)
             self.start_stop_button.style().polish(self.start_stop_button)
             if is_running:
-                self.start_stop_button.setIcon(icon("media-playback-stop", QStyle.StandardPixmap.SP_MediaStop))
+                self.start_stop_button.setIcon(
+                    icon("media-playback-stop", QStyle.StandardPixmap.SP_MediaStop)
+                )
                 if self._pulse_anim is None:
                     self._pulse_anim = pulse_status_dot(self.status_dot, 900)
             else:
-                self.start_stop_button.setIcon(icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay))
+                self.start_stop_button.setIcon(
+                    icon("media-playback-start", QStyle.StandardPixmap.SP_MediaPlay)
+                )
                 if self._pulse_anim is not None:
                     try:
                         self._pulse_anim.stop()  # type: ignore[attr-defined]
                     except Exception:  # noqa: BLE001, S110
                         pass
                     self._pulse_anim = None
-                    self.status_dot.setWindowOpacity(1.0)
+                    try:
+                        eff = self.status_dot.graphicsEffect()
+                        if eff is not None:
+                            from PySide6.QtWidgets import QGraphicsOpacityEffect as _OE
+
+                            if isinstance(eff, _OE):
+                                eff.setOpacity(1.0)
+                    except Exception:  # noqa: BLE001, S110
+                        pass
         except Exception:  # noqa: BLE001, S110
             pass
         # Keep tray tooltip / toggle text in sync (enhancement only; no tray → no-op).

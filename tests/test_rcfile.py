@@ -34,7 +34,7 @@ def _read_value(flag: str, value: str) -> str:
     """
     line = format_item(flag, value, required=False)
     assert line is not None
-    rest = line[len(flag):]
+    rest = line[len(flag) :]
     if rest == "":
         return ""
     assert rest.startswith(" ")
@@ -72,9 +72,7 @@ def _representable(v: str) -> bool:
 
 
 _safe_text = st.text(
-    alphabet=st.characters(
-        blacklist_categories=("Cc", "Cs"), blacklist_characters="\t"
-    ),
+    alphabet=st.characters(blacklist_categories=("Cc", "Cs"), blacklist_characters="\t"),
     max_size=40,
 ).filter(_representable)
 
@@ -104,7 +102,7 @@ def test_roundtrip_explicit(value: str) -> None:
 
 def test_unrepresentable_both_quotes() -> None:
     with pytest.raises(UnrepresentableValue):
-        format_item("x", "he said \"it's fine\"", required=False)
+        format_item("x", 'he said "it\'s fine"', required=False)
 
 
 def test_unrepresentable_trailing_backslash_needing_quotes() -> None:
@@ -114,7 +112,7 @@ def test_unrepresentable_trailing_backslash_needing_quotes() -> None:
     # backslash, and it never strips backslashes, so the added closing
     # quote itself gets swallowed into the value instead of terminating it.
     with pytest.raises(UnrepresentableValue):
-        format_item("x", 'a value with a space and trailing\\', required=False)
+        format_item("x", "a value with a space and trailing\\", required=False)
     with pytest.raises(UnrepresentableValue):
         format_item("x", '"\\', required=False)
 

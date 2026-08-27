@@ -15,9 +15,7 @@ import pytest
 from uxplay_gui import _cache
 from uxplay_gui.helpdoc import Arity, is_plausible, merge_arity, parse, run_and_parse
 
-FIXTURE_1_73_6 = (
-    Path(__file__).parent / "fixtures" / "help" / "uxplay-1.73.6.txt"
-).read_text()
+FIXTURE_1_73_6 = (Path(__file__).parent / "fixtures" / "help" / "uxplay-1.73.6.txt").read_text()
 
 
 def test_parses_a_plausible_number_of_options() -> None:

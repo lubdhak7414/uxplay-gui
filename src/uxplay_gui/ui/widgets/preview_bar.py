@@ -68,7 +68,9 @@ class PreviewBar(QWidget):
 
         lay.addWidget(row)
 
-        hint = QLabel("This is the verbatim <b>uxplayrc</b> — one option per line, no dashes. Matches what diagnostics copies.")
+        hint = QLabel(
+            "This is the verbatim <b>uxplayrc</b> — one option per line, no dashes. Matches what diagnostics copies."
+        )
         hint.setWordWrap(True)
         hint.setStyleSheet("QLabel { color: palette(mid); font-size: 9pt; }")
         lay.addWidget(hint)

@@ -103,7 +103,9 @@ def test_ports_state_dict_all_key() -> None:
 
 
 def test_firewall_commands_contiguous_range() -> None:
-    cmds = firewall_commands(State.CONTIGUOUS, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]})
+    cmds = firewall_commands(
+        State.CONTIGUOUS, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]}
+    )
     assert "sudo ufw allow 35000:35002/tcp" in cmds
     assert "sudo ufw allow 35000:35002/udp" in cmds
     assert MDNS_COMMAND in cmds
@@ -111,7 +113,9 @@ def test_firewall_commands_contiguous_range() -> None:
 
 
 def test_firewall_commands_contiguous_custom_range() -> None:
-    cmds = firewall_commands(State.CONTIGUOUS, {"udp": [40000, 40001, 40002], "tcp": [40000, 40001, 40002]})
+    cmds = firewall_commands(
+        State.CONTIGUOUS, {"udp": [40000, 40001, 40002], "tcp": [40000, 40001, 40002]}
+    )
     assert "sudo ufw allow 40000:40002/tcp" in cmds
     assert "sudo ufw allow 40000:40002/udp" in cmds
 
@@ -154,7 +158,9 @@ def test_firewall_commands_no_ports_line_generic() -> None:
 
 def test_firewall_commands_always_includes_5353() -> None:
     for state in (State.CONTIGUOUS, State.NON_CONTIGUOUS_DISCRETE, State.NO_PORTS_LINE):
-        cmds = firewall_commands(state, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]})
+        cmds = firewall_commands(
+            state, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]}
+        )
         assert any("5353/udp" in c for c in cmds), f"5353 missing for {state}"
     # Even with empty ports
     assert any("5353/udp" in c for c in firewall_commands(State.CONTIGUOUS, None))
@@ -162,7 +168,9 @@ def test_firewall_commands_always_includes_5353() -> None:
 
 
 def test_firewall_commands_mdns_appended_once() -> None:
-    cmds = firewall_commands(State.CONTIGUOUS, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]})
+    cmds = firewall_commands(
+        State.CONTIGUOUS, {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002]}
+    )
     assert cmds.count(MDNS_COMMAND) == 1
 
 

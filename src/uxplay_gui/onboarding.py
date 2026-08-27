@@ -14,9 +14,7 @@ from dataclasses import dataclass
 from uxplay_gui.probe import H264_DECODER_CANDIDATES, VIDEO_SINK_CANDIDATES, available
 
 FIREWALL_HINT_COMMAND = (
-    "sudo ufw allow 35000:35002/tcp && "
-    "sudo ufw allow 35000:35002/udp && "
-    "sudo ufw allow 5353/udp"
+    "sudo ufw allow 35000:35002/tcp && sudo ufw allow 35000:35002/udp && sudo ufw allow 5353/udp"
 )
 
 
@@ -80,14 +78,14 @@ def check_firewall() -> Blocker | None:
             timeout=3,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     if result.stdout.strip() != "active":
         return None
     return Blocker(
         title="A firewall (ufw) is active",
         detail="If your iPhone can't find this Mac, open the ports uxplay "
-        "uses. (Tick \"Fixed network port\" first for the exact port "
+        'uses. (Tick "Fixed network port" first for the exact port '
         "numbers; this is the default range.)",
         command=FIREWALL_HINT_COMMAND,
     )

@@ -32,10 +32,7 @@ def test_pin_announcement_captures_pin() -> None:
 
 def test_connection_request_captures_client() -> None:
     # uxplay.cpp:2282
-    line = (
-        'connection request from Roy\'s iPhone (iPhone15,2) '
-        "with deviceID = AA:BB:CC:DD:EE:FF"
-    )
+    line = "connection request from Roy's iPhone (iPhone15,2) with deviceID = AA:BB:CC:DD:EE:FF"
     event = classify(line)
     assert event.kind is EventKind.CLIENT_CONNECTED
     assert event.client == "Roy's iPhone (iPhone15,2)"

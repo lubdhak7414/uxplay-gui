@@ -75,9 +75,7 @@ def detect_session(env: Mapping[str, str] | None = None) -> SessionInfo:
 
     raw_desktop = source.get("XDG_CURRENT_DESKTOP") or ""
     # Split on colon, uppercase, drop empties — handles "ubuntu:GNOME".
-    desktops = frozenset(
-        part.strip().upper() for part in raw_desktop.split(":") if part.strip()
-    )
+    desktops = frozenset(part.strip().upper() for part in raw_desktop.split(":") if part.strip())
 
     qt_qpa_platform = source.get("QT_QPA_PLATFORM") or ""
     wayland_display = source.get("WAYLAND_DISPLAY") or ""

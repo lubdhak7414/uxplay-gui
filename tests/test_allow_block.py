@@ -46,12 +46,26 @@ def _patch_mainwindow_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "uxplay_gui.probe.installed_elements",
         lambda: {"waylandsink", "autovideosink", "pulsesink"},
     )
-    monkeypatch.setattr("uxplay_gui.ui.main_window.detect_session", lambda: type(
-        "S", (), {"session_type": "generic", "desktops": frozenset(), "qt_qpa_platform": "", "wayland_display": "", "display": "", "has_display": True}
-    )())
+    monkeypatch.setattr(
+        "uxplay_gui.ui.main_window.detect_session",
+        lambda: type(
+            "S",
+            (),
+            {
+                "session_type": "generic",
+                "desktops": frozenset(),
+                "qt_qpa_platform": "",
+                "wayland_display": "",
+                "display": "",
+                "has_display": True,
+            },
+        )(),
+    )
 
 
-def test_initial_device_area_hidden(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_initial_device_area_hidden(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -62,7 +76,9 @@ def test_initial_device_area_hidden(monkeypatch: pytest.MonkeyPatch, qtbot, fake
     window.close()
 
 
-def test_other_line_does_not_show_device_area(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_other_line_does_not_show_device_area(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -72,7 +88,9 @@ def test_other_line_does_not_show_device_area(monkeypatch: pytest.MonkeyPatch, q
     window.close()
 
 
-def test_client_connecting_shows_device_and_buttons(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_client_connecting_shows_device_and_buttons(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -90,7 +108,9 @@ def test_client_connecting_shows_device_and_buttons(monkeypatch: pytest.MonkeyPa
     window.close()
 
 
-def test_restrict_rejected_shows_device_area(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_restrict_rejected_shows_device_area(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -103,7 +123,9 @@ def test_restrict_rejected_shows_device_area(monkeypatch: pytest.MonkeyPatch, qt
     window.close()
 
 
-def test_restrict_second_line_format(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_restrict_second_line_format(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -115,7 +137,9 @@ def test_restrict_second_line_format(monkeypatch: pytest.MonkeyPatch, qtbot, fak
     window.close()
 
 
-def test_blocked_rejected_shows_device_area(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_blocked_rejected_shows_device_area(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -128,7 +152,9 @@ def test_blocked_rejected_shows_device_area(monkeypatch: pytest.MonkeyPatch, qtb
     window.close()
 
 
-def test_device_area_persists_after_disconnect(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_device_area_persists_after_disconnect(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -144,7 +170,9 @@ def test_device_area_persists_after_disconnect(monkeypatch: pytest.MonkeyPatch, 
     window.close()
 
 
-def test_allow_click_appends_raw_line(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_allow_click_appends_raw_line(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -162,7 +190,9 @@ def test_allow_click_appends_raw_line(monkeypatch: pytest.MonkeyPatch, qtbot, fa
     window.close()
 
 
-def test_block_click_appends_raw_line(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_block_click_appends_raw_line(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -174,7 +204,9 @@ def test_block_click_appends_raw_line(monkeypatch: pytest.MonkeyPatch, qtbot, fa
     window.close()
 
 
-def test_multiple_clicks_accumulate_same_id(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_multiple_clicks_accumulate_same_id(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -188,7 +220,9 @@ def test_multiple_clicks_accumulate_same_id(monkeypatch: pytest.MonkeyPatch, qtb
     window.close()
 
 
-def test_multiple_device_ids_accumulate(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_multiple_device_ids_accumulate(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -205,7 +239,9 @@ def test_multiple_device_ids_accumulate(monkeypatch: pytest.MonkeyPatch, qtbot, 
     window.close()
 
 
-def test_allow_then_block_both_present(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_allow_then_block_both_present(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -219,7 +255,9 @@ def test_allow_then_block_both_present(monkeypatch: pytest.MonkeyPatch, qtbot, f
     window.close()
 
 
-def test_raw_lines_included_in_render(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_raw_lines_included_in_render(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)
@@ -234,7 +272,9 @@ def test_raw_lines_included_in_render(monkeypatch: pytest.MonkeyPatch, qtbot, fa
     window.close()
 
 
-def test_existing_raw_content_preserved_on_append(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_existing_raw_content_preserved_on_append(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     fake_settings.setValue("raw_options", "vs waylandsink")
     window = MainWindow()
@@ -250,7 +290,9 @@ def test_existing_raw_content_preserved_on_append(monkeypatch: pytest.MonkeyPatc
     window.close()
 
 
-def test_click_without_device_id_does_nothing(monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings) -> None:
+def test_click_without_device_id_does_nothing(
+    monkeypatch: pytest.MonkeyPatch, qtbot, fake_settings: _FakeSettings
+) -> None:
     _patch_mainwindow_env(monkeypatch)
     window = MainWindow()
     qtbot.addWidget(window)

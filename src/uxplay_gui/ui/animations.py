@@ -42,14 +42,19 @@ def fade_in(widget: QWidget, duration: int = 180) -> QPropertyAnimation | None:
 
 
 def pulse_status_dot(dot: QWidget, duration: int = 900) -> QPropertyAnimation | None:
-    """Subtle scale pulse for the running status dot. Uses windowOpacity proxy as cheap pulse.
+    """Subtle pulse for the running status dot. Uses QGraphicsOpacityEffect.
 
-    We cannot scale the ellipse geometry cheaply, so we pulse opacity 1→0.55→1.
+    We cannot scale the ellipse geometry cheaply, so we pulse opacity 1→0.58→1.
     Loop count is infinite; caller stores the returned animation and stops it on state change.
+    Offscreen-safe: falls back to no-op if effects are unsupported.
     """
     try:
-        # Avoid opacity effect conflict with fade_in — use windowOpacity on dot directly if possible
-        anim = QPropertyAnimation(dot, b"windowOpacity", dot)
+        effect = dot.graphicsEffect()
+        if not isinstance(effect, QGraphicsOpacityEffect):
+            effect = QGraphicsOpacityEffect(dot)
+            dot.setGraphicsEffect(effect)
+        effect.setOpacity(1.0)
+        anim = QPropertyAnimation(effect, b"opacity", dot)
         anim.setDuration(max(100, duration))
         anim.setStartValue(1.0)
         anim.setKeyValueAt(0.5, 0.58)

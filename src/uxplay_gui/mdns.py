@@ -39,7 +39,7 @@ def _run(cmd: list[str], timeout: float = 3.0) -> subprocess.CompletedProcess[st
             timeout=timeout,
             check=False,
         )
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
+    except FileNotFoundError, OSError, subprocess.TimeoutExpired:
         return None
 
 
@@ -136,9 +136,7 @@ def detect_mdns() -> dict[str, object]:
         # If firewalld is the active firewall, suggest its mdns service instead
         if shutil.which("firewall-cmd") is not None:
             # Don't run firewall-cmd here; just hint that mdns service exists
-            suggestion = (
-                "sudo ufw allow 5353/udp  # or: sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload"
-            )
+            suggestion = "sudo ufw allow 5353/udp  # or: sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload"
         return {
             "available": True,
             "backend": "avahi",

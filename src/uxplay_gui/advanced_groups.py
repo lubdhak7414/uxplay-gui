@@ -14,13 +14,37 @@ UNCATEGORIZED = "Uncategorized"
 
 _GROUPS: dict[str, tuple[str, ...]] = {
     "Video": (
-        "h265", "s", "fps", "vd", "vp", "vc", "avdec", "v4l2", "f", "r",
-        "fs", "o", "bt709", "srgb", "nc", "nofreeze", "scrsv",
+        "h265",
+        "s",
+        "fps",
+        "vd",
+        "vp",
+        "vc",
+        "avdec",
+        "v4l2",
+        "f",
+        "r",
+        "fs",
+        "o",
+        "bt709",
+        "srgb",
+        "nc",
+        "nofreeze",
+        "scrsv",
     ),
     "Audio": ("al", "db", "vol", "taper", "async", "vsync"),
     "Network and clients": (
-        "p", "m", "reset", "nohold", "restrict", "allow", "block", "pw",
-        "reg", "key", "dacp",
+        "p",
+        "m",
+        "reset",
+        "nohold",
+        "restrict",
+        "allow",
+        "block",
+        "pw",
+        "reg",
+        "key",
+        "dacp",
     ),
     "Recording and diagnostics": ("mp4", "vdmp", "admp", "FPSdata", "d"),
 }
@@ -37,9 +61,7 @@ GROUP_ORDER: tuple[str, ...] = (
     UNCATEGORIZED,
 )
 
-_FLAG_TO_GROUP: dict[str, str] = {
-    flag: group for group, flags in _GROUPS.items() for flag in flags
-}
+_FLAG_TO_GROUP: dict[str, str] = {flag: group for group, flags in _GROUPS.items() for flag in flags}
 
 
 def group_for(flag: str) -> str:

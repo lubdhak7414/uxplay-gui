@@ -28,7 +28,11 @@ def test_using_ports_contiguous() -> None:
     assert ev.ports == (35000, 35001, 35002)
     assert is_contiguous(ev.ports) is True
     parsed = parse_ports_line(line)
-    assert parsed == {"udp": [35000, 35001, 35002], "tcp": [35000, 35001, 35002], "all": [35000, 35001, 35002]}
+    assert parsed == {
+        "udp": [35000, 35001, 35002],
+        "tcp": [35000, 35001, 35002],
+        "all": [35000, 35001, 35002],
+    }
 
 
 def test_using_ports_non_contiguous_bare_p() -> None:
@@ -39,7 +43,9 @@ def test_using_ports_non_contiguous_bare_p() -> None:
     assert ev.udp_ports == (7011, 6001, 6000)
     assert ev.tcp_ports == (7100, 7000, 7001)
     # combined unique sorted
-    assert ev.ports == (6000, 6001, 7011, 7000, 7100, 7001) or ev.ports == tuple(sorted({7011, 6001, 6000, 7100, 7000, 7001}))
+    assert ev.ports == (6000, 6001, 7011, 7000, 7100, 7001) or ev.ports == tuple(
+        sorted({7011, 6001, 6000, 7100, 7000, 7001})
+    )
     assert is_contiguous(ev.ports) is False
     assert is_contiguous(parse_ports_line(line)) is False  # type: ignore[arg-type]
 
@@ -138,7 +144,9 @@ def test_client_connecting_extracts_fields() -> None:
 
 
 def test_client_connecting_with_trailing_text() -> None:
-    line = "connection request from Foo Bar (MacBookPro18,3) with deviceID = 11:22:33:44:55:66 extra"
+    line = (
+        "connection request from Foo Bar (MacBookPro18,3) with deviceID = 11:22:33:44:55:66 extra"
+    )
     ev = classify(line)
     assert ev.kind is EventKind.CLIENT_CONNECTING
     assert ev.device_id == "11:22:33:44:55:66"
@@ -298,7 +306,10 @@ def test_generic_warning() -> None:
 
 def test_generic_error_does_not_swallow_lost() -> None:
     # lost connection lines are LOGI with no colon; generic error needs colon
-    assert classify("***ERROR lost connection with client (network problem?)").kind is EventKind.LOST_CONNECTION
+    assert (
+        classify("***ERROR lost connection with client (network problem?)").kind
+        is EventKind.LOST_CONNECTION
+    )
     assert classify("*** ERROR: something else").kind is EventKind.GENERIC_ERROR
 
 
@@ -336,10 +347,21 @@ def test_unknown_option_still_fatal() -> None:
 
 
 def test_initialized_is_sole_running_trigger() -> None:
-    assert fold(ServerState.STARTING, classify("Initialized server socket(s)")) is ServerState.RUNNING
+    assert (
+        fold(ServerState.STARTING, classify("Initialized server socket(s)")) is ServerState.RUNNING
+    )
     # ports line must not trigger RUNNING
-    assert fold(ServerState.STARTING, classify("using network ports UDP 35000 35001 35002 TCP 35000 35001 35002")) is ServerState.STARTING
-    assert fold(ServerState.STOPPED, classify("using system MAC address 04:d4:c4:24:02:6c")) is ServerState.STOPPED
+    assert (
+        fold(
+            ServerState.STARTING,
+            classify("using network ports UDP 35000 35001 35002 TCP 35000 35001 35002"),
+        )
+        is ServerState.STARTING
+    )
+    assert (
+        fold(ServerState.STOPPED, classify("using system MAC address 04:d4:c4:24:02:6c"))
+        is ServerState.STOPPED
+    )
     assert fold(ServerState.STARTING, classify("video_disabled")) is ServerState.STARTING
 
 
@@ -370,7 +392,9 @@ def test_generic_error_stays_running() -> None:
 
 def test_failed_stays_failed() -> None:
     state = ServerState.FAILED
-    assert fold(state, classify("Initialized server socket(s)")) is ServerState.RUNNING  # even FAILED can go RUNNING? Actually fold returns RUNNING for INITIALIZED regardless of state
+    assert (
+        fold(state, classify("Initialized server socket(s)")) is ServerState.RUNNING
+    )  # even FAILED can go RUNNING? Actually fold returns RUNNING for INITIALIZED regardless of state
     # But after FAILED, other events should stay FAILED (except INITIALIZED/STOPPING)
     assert fold(ServerState.FAILED, classify("*** ERROR: foo")) is ServerState.FAILED
 
@@ -381,7 +405,7 @@ def test_full_phase2_session() -> None:
         "using network ports UDP 35000 35001 35002 TCP 35000 35001 35002",
         "using system MAC address 04:d4:c4:24:02:6c",
         "Initialized server socket(s)",
-        'connection request from Roy\'s iPhone (iPhone15,2) with deviceID = AA:BB:CC:DD:EE:FF',
+        "connection request from Roy's iPhone (iPhone15,2) with deviceID = AA:BB:CC:DD:EE:FF",
         "*** ERROR:   5 seconds since last client feedback request (expected every two seconds); client may be offline",
         "Connection closed on socket 5",
         "*** ERROR lost connection with client (network problem?)",
@@ -426,7 +450,9 @@ def test_is_contiguous_true() -> None:
 def test_is_contiguous_false() -> None:
     assert is_contiguous([7011, 6001, 6000]) is False
     assert is_contiguous([35000, 35002]) is False  # gap
-    assert is_contiguous([35000, 35000, 35001]) is False  # duplicate not contiguous as set would be smaller, but we treat duplicate as non-contiguous via set length check? Actually set {35000,35001} == range 35000-35001 -> True but duplicate input maybe considered contiguous? We assert False for duplicate
+    assert (
+        is_contiguous([35000, 35000, 35001]) is False
+    )  # duplicate not contiguous as set would be smaller, but we treat duplicate as non-contiguous via set length check? Actually set {35000,35001} == range 35000-35001 -> True but duplicate input maybe considered contiguous? We assert False for duplicate
     assert is_contiguous([]) is False
     assert is_contiguous(None) is False
 
@@ -461,4 +487,3 @@ def test_event_backward_compat_fields() -> None:
     assert hasattr(ev, "flag")
     assert ev.pin == "1234"
     # existing tests use these three fields; they must remain
-

@@ -27,7 +27,10 @@ class FilterBar(QWidget):
         self.edit.setClearButtonEnabled(True)
         # Left find icon via addAction — uses themed icon, falls back to standard
         try:
-            act = self.edit.addAction(icon("edit-find", QStyle.StandardPixmap.SP_FileDialogContentsView), QLineEdit.ActionPosition.LeadingPosition)
+            act = self.edit.addAction(
+                icon("edit-find", QStyle.StandardPixmap.SP_FileDialogContentsView),
+                QLineEdit.ActionPosition.LeadingPosition,
+            )
             _ = act
         except Exception:  # noqa: BLE001, S110
             pass

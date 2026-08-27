@@ -117,7 +117,9 @@ def bind_negated_checkbox(model: OptionModel, flag: str, checkbox: QCheckBox) ->
     )
 
 
-def bind_optional(model: OptionModel, flag: str, checkbox: QCheckBox, value_widget: QWidget) -> None:
+def bind_optional(
+    model: OptionModel, flag: str, checkbox: QCheckBox, value_widget: QWidget
+) -> None:
     """Bind a checkbox + value-widget pair to one presence-gated flag
     (PLAN.md S:1.7 / SPEC.md S:2.3's OPTIONAL row, and also Simple page's
     fixed-port row, which is presence-gated despite `-p` itself taking a

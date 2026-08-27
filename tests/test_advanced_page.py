@@ -121,9 +121,7 @@ def _synthetic_options() -> list[OptionSpec]:
         OptionSpec("f", "Flip", Arity.ENUM, ("H", "V", "I")),
         OptionSpec("mp4", "Save mp4", Arity.OPTIONAL),
         OptionSpec("h", "Show help", Arity.NONE),
-        OptionSpec(
-            "mystery-flag-xyz", "Something new upstream added", Arity.REQUIRED
-        ),
+        OptionSpec("mystery-flag-xyz", "Something new upstream added", Arity.REQUIRED),
     ]
 
 
@@ -156,11 +154,7 @@ def test_normal_mode_excluded_flag_has_no_row(qtbot) -> None:
 def test_normal_mode_shared_flag_nh_checkbox_present(qtbot) -> None:
     page = AdvancedPage(_synthetic_options(), OptionModel())
     qtbot.addWidget(page)
-    matches = [
-        w
-        for w in page.findChildren(QCheckBox)
-        if w.toolTip() == 'Do not add "@hostname"'
-    ]
+    matches = [w for w in page.findChildren(QCheckBox) if w.toolTip() == 'Do not add "@hostname"']
     assert len(matches) == 1
 
 
@@ -168,9 +162,7 @@ def test_normal_mode_uncategorized_flag_widget_in_uncategorized_box(qtbot) -> No
     page = AdvancedPage(_synthetic_options(), OptionModel())
     qtbot.addWidget(page)
     boxes = [
-        box
-        for box in page.findChildren(QGroupBox)
-        if box.title() == advanced_groups.UNCATEGORIZED
+        box for box in page.findChildren(QGroupBox) if box.title() == advanced_groups.UNCATEGORIZED
     ]
     assert len(boxes) == 1
     uncategorized_box = boxes[0]

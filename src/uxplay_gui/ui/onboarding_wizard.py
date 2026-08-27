@@ -98,7 +98,7 @@ class _PreflightPage(QWizardPage):
         desktop_raw = session.xdg_current_desktop or ",".join(sorted(session.desktops)) or "(none)"
         hypr = "Hyprland hint applies" if is_hyprland(session) else "no special handling"
         lines = [
-            f"<b>UxPlay:</b> {uxplay_bin or '<b style=\"color:palette(mid)\">not found — install uxplay ≥1:1.72.1</b>'}",
+            f"<b>UxPlay:</b> {uxplay_bin or '<b style="color:palette(mid)">not found — install uxplay ≥1:1.72.1</b>'}",
             f"<b>stdbuf:</b> {stdbuf_bin or '<b>missing — install coreutils</b>'}",
             f"<b>Session:</b> {session.session_type} ({desktop_raw}) — {hypr}",
             f"<b>Firewall:</b> {fw_sum} — {fw_detail.get('tool', 'unknown')} active={fw_detail.get('active', 'unknown')}",
@@ -110,7 +110,9 @@ class _PreflightPage(QWizardPage):
         lab = QLabel("<br>".join(lines))
         lab.setWordWrap(True)
         # Make selectable; Qt API is correct as typed, no ignore needed
-        lab.setTextInteractionFlags(lab.textInteractionFlags() | Qt.TextInteractionFlag.TextSelectableByMouse)
+        lab.setTextInteractionFlags(
+            lab.textInteractionFlags() | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         lay.addWidget(lab)
 
     def isComplete(self) -> bool:
