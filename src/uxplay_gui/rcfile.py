@@ -117,3 +117,72 @@ def write(path: str, options: list[Option], raw_lines: tuple[str, ...] = ()) -> 
     except Exception:
         os.unlink(tmp_path)
         raise
+
+
+def _tokenize_line(line: str) -> list[str]:
+    """Mirror UxPlay's own tokenizer (``read_config_file``, uxplay.cpp
+    ~2798-2849) exactly: items separate on the byte ' ' only; a quote opens
+    an item that runs to a matching unescaped quote followed by end-of-line
+    or a space; there is no unescaping step, so backslashes survive as-is.
+    """
+    tokens: list[str] = []
+    current: list[str] = []
+    in_quotes = False
+    endchar = " "
+    is_part_of_item = False
+    for i, ch in enumerate(line):
+        if not is_part_of_item:
+            if ch == " ":
+                continue
+            is_part_of_item = True
+            if ch in ("'", '"'):
+                endchar = ch
+                in_quotes = True
+            else:
+                in_quotes = False
+                endchar = " "
+                current.append(ch)
+        else:
+            if ch == endchar:
+                if in_quotes:
+                    if i > 0 and line[i - 1] == "\\":
+                        current.append(ch)
+                        continue
+                    if i + 1 < len(line) and line[i + 1] != " ":
+                        current.append(ch)
+                        continue
+                tokens.append("".join(current))
+                current = []
+                is_part_of_item = False
+            else:
+                current.append(ch)
+    if is_part_of_item:
+        tokens.append("".join(current))
+    return tokens
+
+
+def read(path: str) -> dict[str, str]:
+    """Best-effort one-shot import of a pre-existing rc file into a
+    flag->value dict, for offering to copy a user's `~/.uxplayrc` into the
+    GUI's own settings (SPEC.md S:9.4). Never used for the GUI's own file,
+    which is a pure output artifact and never round-tripped (PLAN.md S:1.6).
+
+    A flag with more than one argument token joins them with a space; a
+    bare flag (no argument) maps to "". Unreadable files yield {}.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+
+    values: dict[str, str] = {}
+    for line in lines:
+        if not line or line[0] == "#":
+            continue
+        tokens = _tokenize_line(line)
+        if not tokens:
+            continue
+        flag, *rest = tokens
+        values[flag] = " ".join(rest)
+    return values

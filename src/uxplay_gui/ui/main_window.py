@@ -1,8 +1,9 @@
-"""The one window. SPEC.md S:4 — Simple page only; Phase 0 has no Advanced
-page, no tray, and no rc-file reading."""
+"""The one window. Simple page + Advanced page (SPEC.md S:4), sharing one
+OptionModel so no flag is ever owned by a page (PLAN.md S:1.7)."""
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import socket
@@ -11,41 +12,41 @@ from PySide6.QtCore import QRegularExpression, QSettings, Qt
 from PySide6.QtGui import QCloseEvent, QFont, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
-    QComboBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSpinBox,
     QStyle,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from uxplay_gui import paths
+from uxplay_gui import advanced_options, helpdoc, paths, rc_import
 from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
 from uxplay_gui.onboarding import Blocker, check_all
-from uxplay_gui.options import (
-    AUDIO_SINK_CANDIDATES,
-    NO_AUDIO,
-    NO_VIDEO,
-    VIDEO_SINK_CANDIDATES,
-    available_sinks,
-    build_options,
+from uxplay_gui.option_model import OptionModel
+from uxplay_gui.option_widgets import (
+    make_audio_combo,
+    make_hostname_checkbox,
+    make_name_field,
+    make_pin_row,
+    make_port_row,
+    make_video_combo,
 )
-from uxplay_gui.rcfile import render, write
+from uxplay_gui.rcfile import Option, render, write
+from uxplay_gui.rcfile import read as read_rc
 from uxplay_gui.supervisor import (
     Supervisor,
     find_stale_uxplay_pid,
     find_stdbuf_bin,
     find_uxplay_bin,
 )
+from uxplay_gui.ui.advanced_page import AdvancedPage
 from uxplay_gui.ui.icons import icon
 from uxplay_gui.ui.status_dot import StatusDot
 
@@ -63,20 +64,25 @@ class MainWindow(QMainWindow):
         self._supervisor: Supervisor | None = None
         self._uxplay_bin = find_uxplay_bin()
         self._stdbuf_bin = find_stdbuf_bin()
+        self._options = helpdoc.run_and_parse(self._uxplay_bin) if self._uxplay_bin else []
+        self._effective_specs = self._options or advanced_options.SIMPLE_FALLBACK_SPECS
+
+        self._model = OptionModel(self)
+        self._load_model_from_settings()
 
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
 
         root.addWidget(self._build_onboarding_banner())
+        root.addWidget(self._build_rc_import_banner())
         root.addLayout(self._build_top_row())
-        root.addLayout(self._build_form())
-        root.addWidget(self._build_status_area())
+        root.addWidget(self._build_tabs(), stretch=1)
         root.addWidget(self._build_log_area(), stretch=1)
 
         self.statusBar().showMessage("Stopped")
 
-        self._load_settings()
+        self._advanced_page.raw_box.set_text(str(self._settings.value("raw_options", "")))
         self._refresh_start_button_availability()
         self._refresh_onboarding_banner()
         self._check_stale_process()
@@ -135,6 +141,59 @@ class MainWindow(QMainWindow):
             layout.addWidget(copy_button)
         return row
 
+    def _build_rc_import_banner(self) -> QWidget:
+        self.rc_import_box = QWidget()
+        layout = QHBoxLayout(self.rc_import_box)
+        layout.setContentsMargins(4, 4, 4, 4)
+        self.rc_import_box.hide()
+
+        existing_rc = rc_import.find_existing_rc()
+        already_dismissed = bool(self._settings.value("rc_import_dismissed", False))
+        if existing_rc is None or already_dismissed:
+            return self.rc_import_box
+
+        text = QLabel(
+            f"Found an existing {existing_rc} — this app writes its own config file and "
+            f"never reads that one automatically."
+        )
+        text.setWordWrap(True)
+        layout.addWidget(text, stretch=1)
+
+        import_button = QPushButton("Import options from it")
+        import_button.clicked.connect(lambda: self._on_import_rc(existing_rc))
+        layout.addWidget(import_button)
+
+        dismiss_button = QPushButton("Dismiss")
+        dismiss_button.clicked.connect(self._on_dismiss_rc_import)
+        layout.addWidget(dismiss_button)
+
+        self.rc_import_box.show()
+        return self.rc_import_box
+
+    def _on_import_rc(self, path: str) -> None:
+        values = read_rc(path)
+        advanced_options.import_into_model(values, self._effective_specs, self._model)
+        self._on_dismiss_rc_import()
+
+    def _on_dismiss_rc_import(self) -> None:
+        self._settings.setValue("rc_import_dismissed", True)
+        self.rc_import_box.hide()
+
+    def _build_tabs(self) -> QTabWidget:
+        tabs = QTabWidget()
+        tabs.addTab(self._build_simple_page(), "Simple")
+        self._advanced_page = AdvancedPage(self._options, self._model)
+        tabs.addTab(self._advanced_page, "Advanced")
+        return tabs
+
+    def _build_simple_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addLayout(self._build_form())
+        layout.addWidget(self._build_status_area())
+        layout.addStretch(1)
+        return page
+
     def _build_top_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         self.start_stop_button = QPushButton("Start")
@@ -157,44 +216,27 @@ class MainWindow(QMainWindow):
     def _build_form(self) -> QFormLayout:
         form = QFormLayout()
 
-        self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText(socket.gethostname())
+        self.name_edit = make_name_field(self._model, socket.gethostname())
         form.addRow("Name shown on your iPhone", self.name_edit)
 
-        self.hostname_check = QCheckBox('Add "@hostname"')
-        self.hostname_check.setChecked(True)
+        self.hostname_check = make_hostname_checkbox(self._model)
         form.addRow("", self.hostname_check)
 
         pin_row = QHBoxLayout()
-        self.pin_check = QCheckBox("Require a PIN")
-        self.pin_edit = QLineEdit()
+        self.pin_check, self.pin_edit = make_pin_row(self._model)
         self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{4}")))
-        self.pin_edit.setEnabled(False)
-        self.pin_edit.setMaximumWidth(80)
-        self.pin_check.toggled.connect(self.pin_edit.setEnabled)
         pin_row.addWidget(self.pin_check)
         pin_row.addWidget(self.pin_edit)
         form.addRow("PIN", pin_row)
 
-        self.video_combo = QComboBox()
-        for sink in available_sinks(VIDEO_SINK_CANDIDATES):
-            self.video_combo.addItem(sink)
-        self.video_combo.addItem(NO_VIDEO)
+        self.video_combo = make_video_combo(self._model)
         form.addRow("Video output", self.video_combo)
 
-        self.audio_combo = QComboBox()
-        for sink in available_sinks(AUDIO_SINK_CANDIDATES):
-            self.audio_combo.addItem(sink)
-        self.audio_combo.addItem(NO_AUDIO)
+        self.audio_combo = make_audio_combo(self._model)
         form.addRow("Audio output", self.audio_combo)
 
         port_row = QHBoxLayout()
-        self.port_check = QCheckBox("Fixed network port")
-        self.port_spin = QSpinBox()
-        self.port_spin.setRange(1024, 65533)
-        self.port_spin.setValue(DEFAULT_PORT)
-        self.port_spin.setEnabled(False)
-        self.port_check.toggled.connect(self.port_spin.setEnabled)
+        self.port_check, self.port_spin = make_port_row(self._model, DEFAULT_PORT)
         port_row.addWidget(self.port_check)
         port_row.addWidget(self.port_spin)
         form.addRow("Network port", port_row)
@@ -251,35 +293,23 @@ class MainWindow(QMainWindow):
 
     # -- settings persistence ----------------------------------------------
 
-    def _load_settings(self) -> None:
-        s = self._settings
-        self.name_edit.setText(str(s.value("name", "")))
-        self.hostname_check.setChecked(bool(s.value("add_hostname", True)))
-        self.pin_check.setChecked(bool(s.value("require_pin", False)))
-        self.pin_edit.setText(str(s.value("pin", "")))
-        self.port_check.setChecked(bool(s.value("use_fixed_port", False)))
-        self.port_spin.setValue(int(str(s.value("port", DEFAULT_PORT))))
-        saved_video = str(s.value("video_sink", ""))
-        if saved_video:
-            index = self.video_combo.findText(saved_video)
-            if index >= 0:
-                self.video_combo.setCurrentIndex(index)
-        saved_audio = str(s.value("audio_sink", ""))
-        if saved_audio:
-            index = self.audio_combo.findText(saved_audio)
-            if index >= 0:
-                self.audio_combo.setCurrentIndex(index)
+    def _load_model_from_settings(self) -> None:
+        raw = str(self._settings.value("flags_json", ""))
+        if not raw:
+            return
+        try:
+            flags = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(flags, dict):
+            return
+        for flag, value in flags.items():
+            if isinstance(flag, str) and isinstance(value, str):
+                self._model.set(flag, value)
 
     def _save_settings(self) -> None:
-        s = self._settings
-        s.setValue("name", self.name_edit.text())
-        s.setValue("add_hostname", self.hostname_check.isChecked())
-        s.setValue("require_pin", self.pin_check.isChecked())
-        s.setValue("pin", self.pin_edit.text())
-        s.setValue("use_fixed_port", self.port_check.isChecked())
-        s.setValue("port", self.port_spin.value())
-        s.setValue("video_sink", self.video_combo.currentText())
-        s.setValue("audio_sink", self.audio_combo.currentText())
+        self._settings.setValue("flags_json", json.dumps(self._model.as_dict()))
+        self._settings.setValue("raw_options", "\n".join(self._advanced_page.raw_box.raw_lines()))
 
     # -- start/stop ---------------------------------------------------------
 
@@ -312,36 +342,24 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
 
-    def _current_video_sink(self) -> str | None:
-        text = self.video_combo.currentText()
-        return None if text == NO_VIDEO else text
-
-    def _current_audio_sink(self) -> str | None:
-        text = self.audio_combo.currentText()
-        return None if text == NO_AUDIO else text
-
     def _on_start_stop_clicked(self) -> None:
         if self._state == ServerState.STOPPED or self._state == ServerState.FAILED:
             self._start()
         else:
             self._stop()
 
+    def _build_rc_options(self) -> tuple[list[Option], tuple[str, ...]]:
+        options = advanced_options.build_advanced_options(self._effective_specs, self._model)
+        raw_lines = self._advanced_page.raw_box.raw_lines()
+        return options, raw_lines
+
     def _start(self) -> None:
         self._save_settings()
         assert self._uxplay_bin and self._stdbuf_bin
         if self._supervisor is not None:
             self._supervisor.deleteLater()
-        options = build_options(
-            name=self.name_edit.text() or socket.gethostname(),
-            add_hostname=self.hostname_check.isChecked(),
-            require_pin=self.pin_check.isChecked(),
-            pin=self.pin_edit.text(),
-            video_sink=self._current_video_sink(),
-            audio_sink=self._current_audio_sink(),
-            use_fixed_port=self.port_check.isChecked(),
-            port=self.port_spin.value(),
-        )
-        write(str(paths.RC_PATH), options)
+        options, raw_lines = self._build_rc_options()
+        write(str(paths.RC_PATH), options, raw_lines)
 
         self._supervisor = Supervisor(self._uxplay_bin, self._stdbuf_bin, self)
         self._supervisor.lineReceived.connect(self._on_line)
@@ -406,18 +424,8 @@ class MainWindow(QMainWindow):
 
     def _on_copy_diagnostics_clicked(self) -> None:
         env = collect_environment()
-        rc_text = render(
-            build_options(
-                name=self.name_edit.text() or socket.gethostname(),
-                add_hostname=self.hostname_check.isChecked(),
-                require_pin=self.pin_check.isChecked(),
-                pin=self.pin_edit.text(),
-                video_sink=self._current_video_sink(),
-                audio_sink=self._current_audio_sink(),
-                use_fixed_port=self.port_check.isChecked(),
-                port=self.port_spin.value(),
-            )
-        )
+        options, raw_lines = self._build_rc_options()
+        rc_text = render(options, raw_lines)
         text = format_diagnostics(env, redact_rc_text(rc_text))
         QApplication.clipboard().setText(text)
 

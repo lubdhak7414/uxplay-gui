@@ -102,6 +102,56 @@ def bind(model: OptionModel, flag: str, widget: QWidget) -> None:
         raise TypeError(f"option_model.bind() has no adapter for {type(widget).__name__}")
 
 
+def bind_negated_checkbox(model: OptionModel, flag: str, checkbox: QCheckBox) -> None:
+    """Bind a checkbox whose *checked* state means the flag is ABSENT —
+    e.g. Simple page's "Add @hostname" checkbox owns `nh`, and unchecking
+    it is what emits the bare `-nh` flag. Uses the same "1"/"" convention
+    as the plain checkbox binder in `bind()`, so it stays interoperable
+    with an Advanced-page checkbox bound to the same flag the normal way."""
+    _wire(
+        model,
+        flag,
+        lambda: "" if checkbox.isChecked() else "1",
+        lambda v: checkbox.setChecked(v not in ("1",)),
+        checkbox.toggled,
+    )
+
+
+def bind_optional(model: OptionModel, flag: str, checkbox: QCheckBox, value_widget: QWidget) -> None:
+    """Bind a checkbox + value-widget pair to one presence-gated flag
+    (PLAN.md S:1.7 / SPEC.md S:2.3's OPTIONAL row, and also Simple page's
+    fixed-port row, which is presence-gated despite `-p` itself taking a
+    required argument once present).
+
+    Unchecked means the flag is entirely absent from the rc file; checked
+    with an empty value means the bare flag; checked with a value means the
+    flag with that argument. Presence lives under a synthetic '{flag}?' key
+    so it can never collide with a real argument that happens to equal the
+    checkbox convention's own "1" sentinel.
+    """
+    bind(model, f"{flag}?", checkbox)
+    bind(model, flag, value_widget)
+    checkbox.toggled.connect(value_widget.setEnabled)
+    value_widget.setEnabled(checkbox.isChecked())
+
+
+def bind_sink_combo(model: OptionModel, flag: str, combo: QComboBox, none_label: str) -> None:
+    """Bind a sink QComboBox where one item (`none_label`, e.g. "No video
+    (audio only)") represents `-vs 0` / `-as 0` rather than a literal sink
+    name. Both Simple and Advanced pages construct their vs/as combo the
+    same way through this adapter, so the two widgets — bound to the same
+    OptionModel key — always agree on what they display."""
+    _wire(
+        model,
+        flag,
+        lambda: "0" if combo.currentText() == none_label else combo.currentText(),
+        lambda v: combo.setCurrentIndex(
+            combo.findText(none_label) if v in ("", "0") else max(combo.findText(v), 0)
+        ),
+        combo.currentTextChanged,
+    )
+
+
 def _combo_setter(widget: QComboBox) -> Callable[[str], None]:
     def set_value(value: str) -> None:
         if not value:
