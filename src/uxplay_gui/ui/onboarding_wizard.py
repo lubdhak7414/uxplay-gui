@@ -364,7 +364,9 @@ class _FinishPage(QWizardPage):
         )
         note.setWordWrap(True)
         note.setTextFormat(Qt.TextFormat.RichText)
-        note.setStyleSheet("QLabel { font-size: 9pt; color: palette(mid); padding-top: 2px; }")
+        note.setStyleSheet(
+            "QLabel { font-size: 9pt; color: palette(windowText); padding-top: 2px; }"
+        )
         lay.addWidget(note)
         # No large stretch — keeps page compact, doesn't leave 40% dead gray zone
         lay.addSpacing(8)

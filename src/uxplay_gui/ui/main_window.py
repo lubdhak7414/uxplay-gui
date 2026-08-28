@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -184,38 +185,43 @@ class MainWindow(QMainWindow):
             self.onboarding_box.hide()
             return
 
-        # Compact inline badge: icon + first blocker summary + Details expand
+        # Streamlined inline badge: 1 primary action + X — per spec Part 1 §3
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
         warn_icon = QLabel("⚠")
-        warn_icon.setStyleSheet("QLabel { font-size: 13pt; }")
+        warn_icon.setStyleSheet("QLabel { font-size: 13pt; color: #9a6700; }")
         badge_row.addWidget(warn_icon)
-        # Show first blocker title + truncated detail inline
         first = blockers[0]
         more = f" +{len(blockers) - 1} more" if len(blockers) > 1 else ""
         summary = QLabel(f"<b>{first.title}</b>{more} — {first.detail[:110]}")
         summary.setWordWrap(True)
         summary.setTextFormat(Qt.TextFormat.RichText)
         badge_row.addWidget(summary, stretch=1)
-        details_btn = QPushButton("Details ▾")
-        details_btn.setCheckable(True)
-        details_btn.setToolTip("Expand to see all notices and copy commands")
-        badge_row.addWidget(details_btn)
-        copy_first = QPushButton("Copy")
+        # Primary action: Fix / Copy Command (single)
+        primary_btn = QPushButton("Copy Command" if first.command else "Details")
+        primary_btn.setToolTip("Copy the fix command")
         if first.command:
-            copy_first.clicked.connect(
+            primary_btn.clicked.connect(
                 lambda _c=False, cmd=first.command: QApplication.clipboard().setText(cmd)
             )
         else:
-            copy_first.setEnabled(False)
-        badge_row.addWidget(copy_first)
-        dismiss_btn = QPushButton("Dismiss")
-        dismiss_btn.clicked.connect(self.onboarding_box.hide)
-        badge_row.addWidget(dismiss_btn)
-        perm_btn = QPushButton("Don't show again")
-        perm_btn.setToolTip("Dismiss permanently; restore via Help → Show notices")
-        perm_btn.clicked.connect(self._permanently_dismiss_banner)
-        badge_row.addWidget(perm_btn)
+            primary_btn.setEnabled(False)
+        badge_row.addWidget(primary_btn)
+        # Expand details if multiple blockers, otherwise primary is enough
+        details_btn = QPushButton("Details ▾")
+        details_btn.setCheckable(True)
+        details_btn.setVisible(len(blockers) > 1)
+        details_btn.setToolTip("Show all notices")
+        badge_row.addWidget(details_btn)
+        # Standard close X on far right — not text Dismiss
+        close_btn = QPushButton("✕")
+        close_btn.setFixedSize(28, 28)
+        close_btn.setToolTip("Dismiss")
+        close_btn.setStyleSheet(
+            "QPushButton { border: 0px; background: transparent; font-weight: bold; }"
+        )
+        close_btn.clicked.connect(self.onboarding_box.hide)
+        badge_row.addWidget(close_btn)
         self.onboarding_layout.addLayout(badge_row)
 
         # Expandable details container (hidden until Details checked)
@@ -316,12 +322,14 @@ class MainWindow(QMainWindow):
     def _build_simple_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setSpacing(8)
         layout.addLayout(self._build_form())
         layout.addWidget(self.tray_checkbox)
         layout.addWidget(self.autostart_checkbox)
         layout.addWidget(self._build_hyprland_hint())
+        # Anchor status card directly below fields; no stretch inside tab — outer root stretch handles Server Console at bottom
         layout.addWidget(self._build_status_area())
-        layout.addStretch(1)
+        # No addStretch here — avoids large white void in stopped state (Part 1 §3)
         return page
 
     def _build_hyprland_hint(self) -> QWidget:
@@ -435,22 +443,64 @@ class MainWindow(QMainWindow):
         try:
             data = self.profile_combo.currentData()
             self._settings.setValue("profile", data)
-            # Part 2 §4 mapping
+            is_managed = data != "custom"
+            # Visual lock + badge
+            for w in (self.video_combo, self.audio_combo):
+                try:
+                    w.setEnabled(not is_managed)
+                    w.setToolTip("Managed by Profile — choose Custom to edit" if is_managed else "")
+                except Exception:
+                    pass
+            # Update managed badge visibility (create if needed)
+            if not hasattr(self, "_profile_badge"):
+                from PySide6.QtWidgets import QLabel as _QL
+
+                self._profile_badge = _QL("Managed by Profile")
+                self._profile_badge.setStyleSheet(
+                    "QLabel { background: #eef4ff; border: 1px solid #3584e4; border-radius: 8px; padding: 2px 6px; font-size: 8pt; color: #2a4a8a; }"
+                )
+                self._profile_badge.hide()
+                # Insert near profile combo — find form layout and add row? For now place in header
+                try:
+                    self.statusBar().addPermanentWidget(self._profile_badge)
+                except Exception:
+                    pass
+            try:
+                self._profile_badge.setVisible(is_managed)
+                if is_managed:
+                    self._profile_badge.setToolTip("Managed — change Profile to Custom to unlock")
+            except Exception:
+                pass
             if data == "lowlatency":
                 self._model.set("vs", "waylandsink")
                 self._model.set("as", "pulsesink")
-                # vaapisink hint via raw? Could set -vd vaapih264dec via raw, but keep simple: set vs waylandsink + leave decoder auto
+                # Enforce vsync 0 and hardware via raw if needed
+                self._append_profile_raw("vsync 0", "vd vaapih264dec")
             elif data == "highquality":
                 self._model.set("vs", "autovideosink")
                 self._model.set("as", "pulsesink")
+                self._append_profile_raw("h265", "")
             elif data == "audioreceiver":
                 self._model.set("vs", "0")
                 self._model.set("as", "pulsesink")
+                self._append_profile_raw("nc", "")
             elif data == "compat":
                 self._model.set("vs", "ximagesink")
                 self._model.set("as", "alsasink")
-            # custom leaves as-is
             self._save_settings()
+        except Exception:
+            pass
+
+    def _append_profile_raw(self, *flags: str) -> None:
+        """Helper to ensure profile flags appear in raw box when not Custom, without duplicating."""
+        try:
+            existing = set(self._advanced_page.raw_box.raw_lines())
+            for f in flags:
+                if not f or f in existing:
+                    continue
+                # Only add if not already present as token
+                if not any(line.strip() == f for line in existing):
+                    self._advanced_page.raw_box.edit.appendPlainText(f)
         except Exception:
             pass
 
@@ -462,7 +512,9 @@ class MainWindow(QMainWindow):
 
             from PySide6.QtWidgets import QFileDialog
 
-            default_name = datetime.datetime.now(tz=datetime.UTC).strftime("AirPlay_Capture_%Y%m%d_%H%M%S.mp4")
+            default_name = datetime.datetime.now(tz=datetime.UTC).strftime(
+                "AirPlay_Capture_%Y%m%d_%H%M%S.mp4"
+            )
             start_dir = str(Path.home() / "Videos")
             # Ensure Videos exists or fallback to home
             try:
@@ -500,25 +552,46 @@ class MainWindow(QMainWindow):
 
     def _build_form(self) -> QFormLayout:
         form = QFormLayout()
-        # Reduce label→field gap so checkbox and its field feel attached to the label
-        form.setHorizontalSpacing(10)
-        form.setVerticalSpacing(10)
+        # Strict 2-col keyline: label fixed to longest, field expands — em-based spacing
+        fm = self.fontMetrics()
+        em = fm.horizontalAdvance("m")
+        form.setHorizontalSpacing(em)
+        form.setVerticalSpacing(em // 2)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # Fix label column to longest label so keyline is strict
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
 
+        def _section(title: str) -> None:
+            lab = QLabel(title)
+            lab.setStyleSheet(
+                "QLabel { font-weight: 700; font-size: 10pt; color: palette(mid); padding-top: 10px; }"
+            )
+            lab.setContentsMargins(0, 8, 0, 2)
+            form.addRow(lab)
+            line = QFrame()
+            line.setFrameShape(QFrame.Shape.HLine)
+            line.setFrameShadow(QFrame.Shadow.Sunken)
+            line.setStyleSheet("QFrame { color: palette(midlight); }")
+            form.addRow(line)
+
+        # Server Identity
+        _section("Server Identity")
         self.name_edit = make_name_field(self._model, socket.gethostname())
-        form.addRow("Name shown on your iPhone", self.name_edit)
-
-        # Preset profiles — Part 2 §4: Low Latency / High Quality / Audio / Compatibility
+        form.addRow("Device Display Name:", self.name_edit)
+        self.hostname_check = make_hostname_checkbox(self._model)
+        # Orphan fix: label anchored, checkbox in field with proper baseline
+        form.addRow("", self.hostname_check)
         from PySide6.QtWidgets import QComboBox as _QC
 
         self.profile_combo = _QC()
+        # Ensure dropdown arrow explicitly rendered (native QComboBox indicator)
+        self.profile_combo.setStyleSheet("QComboBox { combobox-popup: 0; }")
         self.profile_combo.addItem("Custom (manual)", "custom")
         self.profile_combo.addItem("Low Latency — waylandsink/vaapisink, zero-buffer", "lowlatency")
         self.profile_combo.addItem("High Quality — autovideosink, H.265 preferred", "highquality")
         self.profile_combo.addItem("Audio Receiver — no video, native audio", "audioreceiver")
         self.profile_combo.addItem("Compatibility — ximagesink, software decode", "compat")
-        # Restore saved profile
         try:
             saved = str(self._settings.value("profile", "custom"))
             idx = self.profile_combo.findData(saved)
@@ -527,71 +600,119 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        form.addRow("Profile", self.profile_combo)
+        form.addRow("Profile Preset:", self.profile_combo)
 
-        self.hostname_check = make_hostname_checkbox(self._model)
-        form.addRow("", self.hostname_check)
+        # Audio / Video Pipeline
+        _section("Audio / Video Pipeline")
+        self.video_combo = make_video_combo(self._model)
+        form.addRow("Video Sink:", self.video_combo)
+        self.audio_combo = make_audio_combo(self._model)
+        form.addRow("Audio Sink:", self.audio_combo)
 
+        # Network & Security — standardized column1 as feature name, column2 as state selector
+        _section("Network & Security")
+        # PIN: Enable PIN + input 4-8 digits
         pin_row = QHBoxLayout()
         pin_row.setSpacing(8)
         self.pin_check, self.pin_edit = make_pin_row(self._model)
-        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{4}")))
+        self.pin_check.setText("Enable PIN")
+        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{4,8}")))
+        self.pin_edit.setPlaceholderText("4-8 digits")
         self.pin_edit.setMaximumWidth(140)
         pin_row.addWidget(self.pin_check)
         pin_row.addWidget(self.pin_edit)
         pin_row.addStretch(1)
-        form.addRow("PIN", pin_row)
-
-        self.video_combo = make_video_combo(self._model)
-        form.addRow("Video output", self.video_combo)
-
-        self.audio_combo = make_audio_combo(self._model)
-        form.addRow("Audio output", self.audio_combo)
-
+        form.addRow("Require PIN:", pin_row)
+        # Port: Automatic vs Fixed Port radios — maps to same p flag
         port_row = QHBoxLayout()
-        port_row.setSpacing(8)
+        port_row.setSpacing(12)
+        from PySide6.QtWidgets import QRadioButton
+
+        self.port_auto_radio = QRadioButton("Automatic")
+        self.port_auto_radio.setToolTip("Let the system pick a free port")
+        self.port_fixed_radio = QRadioButton("Fixed Port")
+        self.port_fixed_radio.setToolTip("Use a specific port")
+        # Bind radios to the existing checkbox model (p? presence)
         self.port_check, self.port_spin = make_port_row(self._model, DEFAULT_PORT)
-        # Prevent spinbox arrows clipping against right edge
         self.port_spin.setMinimumWidth(120)
         self.port_spin.setMaximumWidth(160)
-        port_row.addWidget(self.port_check)
+        # Hide the raw checkbox (keep for model binding) — radios are the UI
+        self.port_check.hide()
+
+        def _sync_port_radios() -> None:
+            is_fixed = self.port_check.isChecked()
+            self.port_auto_radio.setChecked(not is_fixed)
+            self.port_fixed_radio.setChecked(is_fixed)
+            self.port_spin.setEnabled(is_fixed)
+
+        self.port_auto_radio.toggled.connect(
+            lambda checked: self.port_check.setChecked(not checked) if checked else None
+        )
+        self.port_fixed_radio.toggled.connect(
+            lambda checked: self.port_check.setChecked(checked) if checked else None
+        )
+        self.port_check.toggled.connect(lambda checked: _sync_port_radios())
+        # Initial sync
+        _sync_port_radios()
+        port_row.addWidget(self.port_auto_radio)
+        port_row.addWidget(self.port_fixed_radio)
         port_row.addWidget(self.port_spin)
         port_row.addStretch(1)
-        form.addRow("Network port", port_row)
+        form.addRow("Network Port:", port_row)
 
-        record_row = QHBoxLayout()
-        record_row.setSpacing(8)
+        # Stream Capture — Record Enable + Destination with Browse (fixes Image 8 clip)
+        _section("Stream Capture")
+        capture_row = QHBoxLayout()
+        capture_row.setSpacing(8)
         self.record_check, self.record_edit = make_record_row(self._model)
-        # Timestamped default + Browse — spec Part 2 §6: avoid overwrites, native dialog
+        self.record_check.setText("Enable Capture")
         self.record_edit.setPlaceholderText("~/Videos/AirPlay_%Y%m%d_%H%M%S.mp4")
-        if not self.record_edit.text().strip():
-            # Seed placeholder hint; actual rc write will template if still empty
-            pass
-        record_row.addWidget(self.record_check)
-        record_row.addWidget(self.record_edit)
+        capture_row.addWidget(self.record_check)
+        capture_row.addStretch(1)
+        form.addRow("Record to File:", capture_row)
+        dest_row = QHBoxLayout()
+        dest_row.setSpacing(8)
+        dest_label = QLabel("Destination:")
+        dest_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # Destination field + Browse — read-only style but editable for path
+        self.record_edit.setMinimumWidth(260)
         browse_btn = QPushButton("Browse…")
         browse_btn.setToolTip("Choose recording file (MP4/MKV/TS)")
         browse_btn.clicked.connect(self._on_browse_record_file)
-        record_row.addWidget(browse_btn)
-        # Keep browse ref for enable sync with checkbox
+        dest_row.addWidget(self.record_edit)
+        dest_row.addWidget(browse_btn)
         self.record_browse_button = browse_btn
         try:
             self.record_check.toggled.connect(browse_btn.setEnabled)
+            self.record_check.toggled.connect(self.record_edit.setEnabled)
             browse_btn.setEnabled(self.record_check.isChecked())
+            self.record_edit.setEnabled(self.record_check.isChecked())
         except Exception:
             pass
-        record_row_widget = QWidget()
-        record_row_widget.setLayout(record_row)
-        form.addRow("Recording", record_row_widget)
-        # Keep refs for experimental hide (label + row)
-        # QFormLayout creates a QLabel for the text "Recording" internally; grab it
+        form.addRow(dest_label, dest_row)
+        # Keep refs for experimental hide (both rows)
         try:
-            item = form.itemAt(form.rowCount() - 1, QFormLayout.ItemRole.LabelRole)
-            self._recording_label = item.widget() if item else None
-            self._recording_row_widget = record_row_widget
-        except Exception:  # noqa: BLE001
+            # label for Record row is at rowCount-2, Destination at rowCount-1 — capture both
+            item1 = form.itemAt(form.rowCount() - 2, QFormLayout.ItemRole.LabelRole)
+            item2 = form.itemAt(form.rowCount() - 1, QFormLayout.ItemRole.LabelRole)
+            self._recording_label = item1.widget() if item1 else None
+            # Keep dest label as second ref for hide/show
+            self._recording_dest_label = item2.widget() if item2 else None
+            # Row widgets for hide
+            self._recording_row_widget = (
+                capture_row.parentWidget() if hasattr(capture_row, "parentWidget") else None
+            )
+            # Fallback: store capture row widget
+            if self._recording_row_widget is None:
+                self._recording_row_widget = QWidget()
+        except Exception:
             self._recording_label = None
-            self._recording_row_widget = record_row_widget
+            self._recording_dest_label = None
+            self._recording_row_widget = QWidget()
+        # System Integration — Startup already via tray_checkbox/autostart
+        _section("System Integration")
+        form.addRow("", self.tray_checkbox)
+        form.addRow("", self.autostart_checkbox)
 
         return form
 
@@ -787,9 +908,8 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Copied firewall commands", 3000)
 
     def _on_authorize_firewall_clicked(self) -> None:
-        """Part 2 §1: Polkit — try pkexec for the first firewall command."""
+        """Part 2 §1: async Polkit — busy, QProcess, success/fail badge."""
         import shutil
-        import subprocess
 
         if shutil.which("pkexec") is None:
             QMessageBox.information(
@@ -801,21 +921,72 @@ class MainWindow(QMainWindow):
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
         if not cmds:
             return
-        # Take first discrete command (e.g. sudo ufw allow ...) and strip sudo
         first = cmds[0].removeprefix("sudo ").strip()
-        # Build pkexec command
         pk_cmd = ["pkexec"] + first.split()
         try:
-            result = subprocess.run(pk_cmd, capture_output=True, text=True, timeout=30, check=False)
-            if result.returncode == 0:
-                QMessageBox.information(self, "Firewall", "Command executed via Polkit (pkexec).")
+            self.firewall_auth_button.setEnabled(False)
+            self.firewall_auth_button.setText("Authorizing…")
+        except Exception:
+            pass
+        from PySide6.QtCore import QProcess
+
+        proc = QProcess(self)
+        proc.setProgram(pk_cmd[0])
+        proc.setArguments(pk_cmd[1:])
+
+        def _on_finished(exit_code: int, _status: QProcess.ExitStatus) -> None:
+            try:
+                self.firewall_auth_button.setEnabled(True)
+                self.firewall_auth_button.setText("Authorize")
+            except Exception:
+                pass
+            if exit_code == 0:
+                self.statusBar().showMessage("Firewall configured successfully", 4000)
+                try:
+                    self.firewall_summary_label.setText(
+                        "Firewall: configured successfully — you can close this notice."
+                    )
+                    from PySide6.QtCore import QTimer
+
+                    QTimer.singleShot(
+                        3000, lambda: self.onboarding_box.hide() if len(check_all()) == 1 else None
+                    )
+                except Exception:
+                    pass
                 self._firewall_detail = None
                 self._refresh_firewall_area()
             else:
-                err = (result.stderr or result.stdout).strip()[:400]
-                QMessageBox.warning(self, "Firewall", f"pkexec failed: {err}")
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Firewall", f"Failed to run pkexec: {e}")
+                err = ""
+                try:
+                    err = (
+                        bytes(proc.readAllStandardError().data()).decode(errors="replace").strip()
+                        or bytes(proc.readAllStandardOutput().data())
+                        .decode(errors="replace")
+                        .strip()
+                    )
+                except Exception:
+                    pass
+                msg = "Authorization canceled or failed." + (f" {err[:200]}" if err else "")
+                try:
+                    self.firewall_warning_label.setText(msg)
+                    self.firewall_warning_label.setVisible(True)
+                except Exception:
+                    pass
+                self.statusBar().showMessage(msg, 5000)
+            proc.deleteLater()
+
+        def _on_error(_err: QProcess.ProcessError) -> None:
+            try:
+                self.firewall_auth_button.setEnabled(True)
+                self.firewall_auth_button.setText("Authorize")
+            except Exception:
+                pass
+            self.statusBar().showMessage("Authorization failed — try Copy command", 5000)
+            proc.deleteLater()
+
+        proc.finished.connect(_on_finished)
+        proc.errorOccurred.connect(_on_error)
+        proc.start()
 
     def _on_autostart_toggled(self, checked: bool) -> None:
         self._settings.setValue("autostart", checked)
@@ -848,15 +1019,41 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Autostart", f"Could not update autostart: {e}")
 
     def _show_connection_instructions(self) -> None:
+        # Part 2 §3: structured modal with IP
+        try:
+            import socket
+
+            hostname = socket.gethostname()
+            # Try to get LAN IP via UDP trick (no traffic)
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                ip = s.getsockname()[0]
+            except Exception:
+                ip = "192.168.1.120"
+            finally:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        except Exception:
+            hostname = "saf1-pc"
+            ip = "192.168.1.120"
+        pin_part = ""
+        try:
+            pin = self._model.get("pin") or ""
+            if pin and self._model.get("pin?") == "1":
+                pin_part = f"\nEnter PIN: {pin} when prompted on your device."
+        except Exception:
+            pass
         QMessageBox.information(
             self,
             "How to connect",
-            "On your iPhone/iPad/Mac:\n\n"
-            "1. Connect to the same Wi-Fi as this PC.\n"
-            "2. Open Control Center → Screen Mirroring.\n"
-            "3. Choose the server name shown in the header (e.g. saf1-pc).\n"
-            "4. Enter the PIN if required.\n\n"
-            "If not found, check firewall: Help → Copy diagnostics.",
+            f"Step 1: Connect the iOS/macOS device to the same Wi-Fi as this machine (Current Host IP: {ip}).\n"
+            f"Step 2: Open Control Center on your Apple device.\n"
+            f"Step 3: Tap Screen Mirroring (two overlapping rectangles icon).\n"
+            f"Step 4: Select {hostname} from the list.{pin_part}\n\n"
+            f"If not found, check firewall: Help → Copy diagnostics.",
         )
 
     def _refresh_mdns_area(self) -> None:
@@ -1207,15 +1404,19 @@ class MainWindow(QMainWindow):
                 # If we hid Advanced while it was current, switch to Simple
                 if not self._experimental_mode and self._tabs.currentIndex() == 1:
                     self._tabs.setCurrentIndex(0)
-            # Recording row (and its label)
-            if hasattr(self, "_recording_label") and self._recording_label is not None:
-                self._recording_label.setVisible(self._experimental_mode)
+            # Recording rows (Enable Capture + Destination) — both labels and fields
+            for attr in ("_recording_label", "_recording_dest_label"):
+                lab = getattr(self, attr, None)
+                if lab is not None:
+                    lab.setVisible(self._experimental_mode)
+            # Row containers if captured
             if hasattr(self, "_recording_row_widget") and self._recording_row_widget is not None:
                 self._recording_row_widget.setVisible(self._experimental_mode)
-            # Also toggle the individual checkbox/edit for safety
-            if hasattr(self, "record_check"):
-                self.record_check.setVisible(self._experimental_mode)
-                self.record_edit.setVisible(self._experimental_mode)
+            # Individual controls for safety (covers HBox children)
+            for attr in ("record_check", "record_edit", "record_browse_button"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setVisible(self._experimental_mode)
             # Status area details (hide monospace commands + copy buttons when not experimental)
             for attr in ("_firewall_cmd_row", "_mdns_row"):
                 w = getattr(self, attr, None)
@@ -1411,7 +1612,13 @@ class MainWindow(QMainWindow):
             resolved: list[Option] = []
             for o in options:
                 if o.flag == "mp4" and o.value.strip() in ("", "shared.mp4"):
-                    resolved.append(Option(flag=o.flag, value=self._resolve_record_path(o.value), required=o.required))
+                    resolved.append(
+                        Option(
+                            flag=o.flag,
+                            value=self._resolve_record_path(o.value),
+                            required=o.required,
+                        )
+                    )
                 else:
                     resolved.append(o)
             options = resolved

@@ -104,9 +104,19 @@ class RawOptionsBox(QWidget):
                     warnings.append(f"line {i}: '{first_token}' is not a recognized uxplay option")
         if warnings:
             self.warning_label.setText("\n".join(warnings))
+            self.warning_label.setStyleSheet(
+                "QLabel { color: #b00020; background: #fdecea; border: 1px solid #f5c6cb; border-radius: 8px; padding: 6px 8px; }"
+            )
             self.warning_label.show()
+            # Part 2 §4: highlight offending edit in red with tooltip
+            self.edit.setStyleSheet(
+                "QPlainTextEdit { border: 1px solid #e53935; background: #fff5f5; }"
+            )
+            self.edit.setToolTip("\n".join(warnings))
         else:
             self.warning_label.hide()
+            self.edit.setStyleSheet("")
+            self.edit.setToolTip("One flag per line, no leading dash — e.g. vrtp")
 
 
 def _make_generic_widget(spec: OptionSpec, model: OptionModel) -> QWidget:
