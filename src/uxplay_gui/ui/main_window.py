@@ -484,8 +484,9 @@ class MainWindow(QMainWindow):
                 return
         self._save_settings()
         opts = self._build_options()
-        rc_path = str(paths.rc_file_path())
+        rc_path = str(paths.RC_PATH)
         try:
+            paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             write(rc_path, opts, [])
         except Exception as e:
             QMessageBox.warning(self, "Config", f"Could not write rc file: {e}")

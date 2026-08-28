@@ -38,12 +38,20 @@ source=("$pkgname-$pkgver.tar.gz::https://github.com/anomalyco/$pkgname/archive/
 sha256sums=('SKIP')
 
 build() {
-  cd "$pkgname-$pkgver"
+  if [[ -d "$srcdir/$pkgname-$pkgver" ]]; then
+    cd "$srcdir/$pkgname-$pkgver"
+  else
+    cd "$startdir"
+  fi
   python -m build --wheel --no-isolation
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  if [[ -d "$srcdir/$pkgname-$pkgver" ]]; then
+    cd "$srcdir/$pkgname-$pkgver"
+  else
+    cd "$startdir"
+  fi
   python -m installer --destdir="$pkgdir" dist/*.whl
   install -Dm644 data/uxplay-gui.desktop "$pkgdir/usr/share/applications/uxplay-gui.desktop"
   install -Dm644 data/uxplay-gui.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/uxplay-gui.svg"
