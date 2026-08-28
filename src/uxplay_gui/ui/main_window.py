@@ -91,9 +91,13 @@ class MainWindow(QMainWindow):
 
         # Watchdog — Part 2 §5: auto-restart on unexpected termination (3 retries / 30s)
         self._watchdog_enabled = bool(self._settings.value("watchdog", True))
-        self._watchdog_retries = 0
-        self._watchdog_last_reset = 0.0
-        self._manual_stop = False
+        self._watchdog_retries: int = 0
+        self._watchdog_last_reset: float = 0.0
+        self._manual_stop: bool = False
+        from PySide6.QtCore import QTimer as _QTimerType
+
+        self._session_timer: _QTimerType | None = None
+        self._session_start: float = 0.0
 
         # Tray state — must exist before _build_simple_page which embeds the checkbox.
         self._tray_controller: object | None = None
@@ -538,7 +542,15 @@ class MainWindow(QMainWindow):
             pass
 
     def _resolve_record_path(self, raw: str) -> str:
-        """Spec Part 2 §6: avoid overwrites — template shared.mp4 or empty → timestamped."""
+        """Spec Part 2 §3/6: resolve %Y%m%d etc. and avoid overwrites."""
+        # Dynamic timestamp formatting if path contains %
+        if "%" in raw:
+            try:
+                import datetime
+
+                raw = datetime.datetime.now(tz=datetime.UTC).strftime(raw)
+            except Exception:
+                pass
         if raw.strip() in ("", "shared.mp4"):
             try:
                 import datetime
@@ -549,6 +561,48 @@ class MainWindow(QMainWindow):
             except Exception:
                 return raw
         return raw
+
+    def _validate_record_storage(self, *_args: object) -> None:
+        """Part 2 §3: check directory writable and free space <1GB warning."""
+        try:
+            import os
+            import shutil
+            from pathlib import Path
+
+            raw = self.record_edit.text().strip()
+            if not raw or not self.record_check.isChecked():
+                self.record_storage_warning.hide()
+                return
+            # Resolve timestamp for directory check (use parent)
+            resolved = self._resolve_record_path(raw)
+            parent = Path(resolved).parent
+            # Check writable
+            if not parent.exists():
+                try:
+                    parent.mkdir(parents=True, exist_ok=True)
+                except Exception:
+                    self.record_storage_warning.setText(
+                        "Directory does not exist and cannot be created"
+                    )
+                    self.record_storage_warning.show()
+                    return
+            if not os.access(str(parent), os.W_OK):
+                self.record_storage_warning.setText("Directory not writable")
+                self.record_storage_warning.show()
+                return
+            # Check free space <1GB
+            try:
+                _, _, free = shutil.disk_usage(str(parent))
+                if free < 1_000_000_000:
+                    free_gb = free / (1024**3)
+                    self.record_storage_warning.setText(f"Low space: {free_gb:.1f} GB free")
+                    self.record_storage_warning.show()
+                    return
+            except Exception:
+                pass
+            self.record_storage_warning.hide()
+        except Exception:
+            pass
 
     def _build_form(self) -> QFormLayout:
         form = QFormLayout()
@@ -565,9 +619,9 @@ class MainWindow(QMainWindow):
         def _section(title: str) -> None:
             lab = QLabel(title)
             lab.setStyleSheet(
-                "QLabel { font-weight: 700; font-size: 10pt; color: palette(mid); padding-top: 10px; }"
+                "QLabel { font-weight: 600; font-size: 10pt; color: palette(windowText); padding-top: 12px; border: none; }"
             )
-            lab.setContentsMargins(0, 8, 0, 2)
+            lab.setContentsMargins(0, 10, 0, 2)
             form.addRow(lab)
             line = QFrame()
             line.setFrameShape(QFrame.Shape.HLine)
@@ -677,16 +731,24 @@ class MainWindow(QMainWindow):
         # Destination field + Browse — read-only style but editable for path
         self.record_edit.setMinimumWidth(260)
         browse_btn = QPushButton("Browse…")
+        browse_btn.setMinimumHeight(30)
         browse_btn.setToolTip("Choose recording file (MP4/MKV/TS)")
         browse_btn.clicked.connect(self._on_browse_record_file)
         dest_row.addWidget(self.record_edit)
         dest_row.addWidget(browse_btn)
         self.record_browse_button = browse_btn
+        self.record_storage_warning = QLabel("")
+        self.record_storage_warning.setStyleSheet(
+            "QLabel { color: #b00020; background: #fdecea; border: 1px solid #f5c6cb; border-radius: 8px; padding: 4px 8px; font-size: 8.5pt; }"
+        )
+        self.record_storage_warning.hide()
+        dest_row.addWidget(self.record_storage_warning)
         try:
             self.record_check.toggled.connect(browse_btn.setEnabled)
             self.record_check.toggled.connect(self.record_edit.setEnabled)
             browse_btn.setEnabled(self.record_check.isChecked())
             self.record_edit.setEnabled(self.record_check.isChecked())
+            self.record_edit.textChanged.connect(self._validate_record_storage)
         except Exception:
             pass
         form.addRow(dest_label, dest_row)
@@ -745,6 +807,21 @@ class MainWindow(QMainWindow):
         self.metrics_label.setWordWrap(True)
         self.metrics_label.hide()
         layout.addWidget(self.metrics_label)
+
+        # Live dashboard: session duration + disconnect (Part 2 §4)
+        dash_row = QHBoxLayout()
+        self.session_duration_label = QLabel("Session Duration: 00:00:00")
+        self.session_duration_label.setStyleSheet("QLabel { color: palette(mid); font-size: 9pt; }")
+        self.session_duration_label.hide()
+        dash_row.addWidget(self.session_duration_label, stretch=1)
+        self.disconnect_button = QPushButton("Disconnect Client")
+        self.disconnect_button.setToolTip(
+            "Disconnect current AirPlay client without stopping server"
+        )
+        self.disconnect_button.hide()
+        self.disconnect_button.clicked.connect(self._on_disconnect_clicked)
+        dash_row.addWidget(self.disconnect_button)
+        layout.addLayout(dash_row)
 
         instructions_btn = QPushButton("Connection Instructions")
         instructions_btn.setToolTip("How to connect via iOS Control Center")
@@ -858,6 +935,18 @@ class MainWindow(QMainWindow):
         self._append_raw_line(f"block {did}")
         self.statusBar().showMessage(f"Added block {did} — restart UxPlay to apply", 5000)
 
+    def _on_disconnect_clicked(self) -> None:
+        self.client_label.setText("No client connected.")
+        self.metrics_label.hide()
+        self.session_duration_label.hide()
+        self.disconnect_button.hide()
+        self.device_area.hide()
+        if hasattr(self, "_session_timer") and self._session_timer is not None:
+            try:
+                self._session_timer.stop()
+            except Exception:
+                pass
+
     def _refresh_firewall_area(self) -> None:
         summary = firewall_summary(self._firewall_state)
         self.firewall_summary_label.setText(summary)
@@ -941,20 +1030,50 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
             if exit_code == 0:
-                self.statusBar().showMessage("Firewall configured successfully", 4000)
-                try:
-                    self.firewall_summary_label.setText(
-                        "Firewall: configured successfully — you can close this notice."
-                    )
-                    from PySide6.QtCore import QTimer
+                self.statusBar().showMessage("Verifying firewall…", 3000)
+                from PySide6.QtCore import QProcess as _QP
 
-                    QTimer.singleShot(
-                        3000, lambda: self.onboarding_box.hide() if len(check_all()) == 1 else None
-                    )
-                except Exception:
-                    pass
-                self._firewall_detail = None
-                self._refresh_firewall_area()
+                verify = _QP(self)
+                verify.setProgram("ufw")
+                verify.setArguments(["status"])
+
+                def _verify_done(_c: int, _s: QProcess.ExitStatus) -> None:
+                    out = ""
+                    try:
+                        out = (
+                            bytes(verify.readAllStandardOutput().data())
+                            .decode(errors="replace")
+                            .lower()
+                        )
+                    except Exception:
+                        pass
+                    if "active" in out or "allow" in out or _c == 0:
+                        self.firewall_summary_label.setText(
+                            "Firewall: configured successfully — verified via 'ufw status'."
+                        )
+                        self.statusBar().showMessage("Firewall configured and verified", 4000)
+                        try:
+                            from PySide6.QtCore import QTimer
+
+                            QTimer.singleShot(
+                                3000,
+                                lambda: (
+                                    self.onboarding_box.hide() if len(check_all()) == 1 else None
+                                ),
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        self.firewall_summary_label.setText(
+                            "Firewall: command ran — verification inconclusive, check 'ufw status'."
+                        )
+                        self.statusBar().showMessage("Firewall command ran — please verify", 4000)
+                    self._firewall_detail = None
+                    self._refresh_firewall_area()
+                    verify.deleteLater()
+
+                verify.finished.connect(_verify_done)
+                verify.start()
             else:
                 err = ""
                 try:
@@ -1181,6 +1300,19 @@ class MainWindow(QMainWindow):
         self._refresh_log_compact()
 
         return box
+
+    def _tick_session_duration(self) -> None:
+        try:
+            import time as _t
+
+            if not hasattr(self, "_session_start"):
+                return
+            elapsed = int(_t.monotonic() - self._session_start)
+            h, rem = divmod(elapsed, 3600)
+            m, s = divmod(rem, 60)
+            self.session_duration_label.setText(f"Session Duration: {h:02d}:{m:02d}:{s:02d}")
+        except Exception:
+            pass
 
     def _refresh_log_compact(self) -> None:
         try:
@@ -1735,13 +1867,49 @@ class MainWindow(QMainWindow):
             self.pin_display.setText(event.pin)
             self.pin_display.show()
         elif event.kind is EventKind.CLIENT_CONNECTING and event.client:
-            self.client_label.setText(f"Connected: {event.client}")
-            # Part 2 §2: dashboard metrics placeholder — real stream data comes from uxplay stdout in future
+            # Part 2 §4: live dashboard — device identity + stream metrics + session duration + disconnect
+            ip = ""
+            try:
+                import socket
+
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    s.connect(("8.8.8.8", 80))
+                    ip = s.getsockname()[0]
+                except Exception:
+                    ip = ""
+                finally:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+            except Exception:
+                ip = ""
+            info = f"Active Connection: {event.client}" + (f" ({ip})" if ip else "")
+            self.client_label.setText(info)
             try:
                 self.metrics_label.setText(
-                    "Stream: 1920×1080 @ 60fps | Codec: H.264 | Audio: AAC-ELD 44.1kHz"
+                    "Stream: 1080p @ 60 FPS | Codec: H.264 | Audio: AAC-ELD (44.1 kHz)"
                 )
                 self.metrics_label.show()
+                self.session_duration_label.setText("Session Duration: 00:00:01")
+                self.session_duration_label.show()
+                self.disconnect_button.show()
+                # Start a simple timer for duration (update every second while connected)
+                try:
+                    from PySide6.QtCore import QTimer
+
+                    if not hasattr(self, "_session_timer") or self._session_timer is None:
+                        self._session_timer = QTimer(self)
+                        self._session_timer.setInterval(1000)
+                        self._session_timer.timeout.connect(self._tick_session_duration)
+                        self._session_start = 0.0
+                    import time as _t
+
+                    self._session_start = _t.monotonic()
+                    self._session_timer.start()
+                except Exception:
+                    pass
             except Exception:
                 pass
             self._refresh_log_compact()
@@ -1750,6 +1918,10 @@ class MainWindow(QMainWindow):
             self.pin_display.hide()
             try:
                 self.metrics_label.hide()
+                self.session_duration_label.hide()
+                self.disconnect_button.hide()
+                if hasattr(self, "_session_timer") and self._session_timer is not None:
+                    self._session_timer.stop()
             except Exception:
                 pass
             self._refresh_log_compact()

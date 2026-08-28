@@ -230,30 +230,179 @@ def _friendly_label(spec: OptionSpec) -> str:
     return base
 
 
+def _build_3col_row(spec: OptionSpec, model: OptionModel) -> tuple[QWidget, QWidget]:
+    """Declarative 3-col row: Checkbox+Label | Input (fixed) | Flag tag. Sets row property flag for filtering."""
+    row = QWidget()
+    row.setProperty("flag", spec.flag)
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(4, 2, 4, 2)
+    lay.setSpacing(12)
+
+    # Column 1: checkbox + label (or just checkbox for booleans)
+    # Column 2: input (fixed width) — for booleans it's empty, for others it's the control
+    # Column 3: flag tag
+
+    if spec.flag in _SHARED_FLAGS:
+        inner = _make_shared_widget(spec.flag, model)
+        inner.setToolTip(spec.description)
+        try:
+            for cb in inner.findChildren(QCheckBox):
+                cb.setToolTip(spec.description)
+        except Exception:
+            pass
+        # Shared flags already have correct binding via inner (human-readable, etc.)
+        # Just place inner as middle column with flag tag on right
+        if spec.arity is Arity.NONE:
+            # For NONE, inner is a checkbox — still add flag tag
+            lay.addWidget(inner, stretch=0)
+            lay.addStretch(1)
+        else:
+            lay.addWidget(inner, stretch=1)
+        flag_lab = QLabel(f"[-{spec.flag}]")
+        flag_lab.setStyleSheet(
+            "QLabel { color: palette(mid); font-family: monospace; font-size: 8pt; }"
+        )
+        flag_lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(flag_lab)
+        if spec.arity is not Arity.NONE:
+            lay.addStretch(0)
+        return row, inner
+
+    # Non-shared: use generic but wrap to 3 cols
+    kind = TYPE_HINTS.get(spec.flag)
+    # Decide if this option needs a checkbox to enable (OPTIONAL or presence-gated)
+    needs_toggle = spec.arity is Arity.OPTIONAL or kind in ("int_spinbox",)
+    # For NONE booleans, no input column
+    if kind == "checkbox" or spec.arity is Arity.NONE:
+        cb = QCheckBox(_friendly_label(spec).split("  (-")[0])
+        bind(model, spec.flag, cb)
+        cb.setToolTip(spec.description)
+        lay.addWidget(cb)
+        lay.addStretch(1)
+        flag_lab = QLabel(f"[-{spec.flag}]")
+        flag_lab.setStyleSheet(
+            "QLabel { color: palette(mid); font-family: monospace; font-size: 8pt; }"
+        )
+        flag_lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(flag_lab)
+        return row, cb
+
+    # For OPTIONAL / ENUM / REQUIRED with input
+    # Create a checkbox to gate the input if OPTIONAL, else just label
+    if needs_toggle:
+        cb = QCheckBox(_friendly_label(spec).split("  (-")[0])
+        # Input widget depends on kind
+        if kind == "int_spinbox":
+            spin = QSpinBox()
+            spin.setRange(*_INT_SPINBOX_RANGE)
+            spin.setFixedWidth(140)
+            bind_optional(model, spec.flag, cb, spin)
+            cb.setToolTip(spec.description)
+            spin.setToolTip(spec.description)
+            lay.addWidget(cb)
+            lay.addWidget(spin)
+            input_w = spin
+        elif kind == "enum_combo" or spec.arity is Arity.ENUM:
+            combo = QComboBox()
+            combo.addItem("")
+            for v in spec.enum_values:
+                combo.addItem(v)
+            combo.setFixedWidth(160)
+            # For ENUM, input is the combo itself, but it is gated by checkbox if OPTIONAL? For ENUM arity OPTIONAL? Use bind_optional
+            if spec.arity is Arity.OPTIONAL:
+                bind_optional(model, spec.flag, cb, combo)
+            else:
+                bind(model, spec.flag, combo)
+                # For REQUIRED ENUM, checkbox is just visual — keep enabled
+                cb.setChecked(True)
+                cb.setEnabled(False)
+            lay.addWidget(cb)
+            lay.addWidget(combo)
+            input_w = combo
+        else:  # OPTIONAL string
+            edit = QLineEdit()
+            edit.setPlaceholderText(spec.flag)
+            edit.setFixedWidth(180)
+            bind_optional(model, spec.flag, cb, edit)
+            cb.setToolTip(spec.description)
+            edit.setToolTip(spec.description)
+            lay.addWidget(cb)
+            lay.addWidget(edit)
+            input_w = edit
+        lay.addStretch(1)
+        flag_lab = QLabel(f"[-{spec.flag}]")
+        flag_lab.setStyleSheet(
+            "QLabel { color: palette(mid); font-family: monospace; font-size: 8pt; }"
+        )
+        flag_lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(flag_lab)
+        return row, input_w
+    else:
+        # REQUIRED without toggle — just label + input + flag
+        lab = QLabel(_friendly_label(spec).split("  (-")[0])
+        lab.setToolTip(spec.description)
+        row.setToolTip(spec.description)
+        lay.addWidget(lab)
+        if kind == "enum_combo" or spec.arity is Arity.ENUM:
+            combo = QComboBox()
+            combo.addItem("")
+            for v in spec.enum_values:
+                combo.addItem(v)
+            combo.setFixedWidth(160)
+            bind(model, spec.flag, combo)
+            combo.setToolTip(spec.description)
+            lay.addWidget(combo)
+            input_w = combo
+        elif spec.arity is Arity.REQUIRED:
+            edit = QLineEdit()
+            edit.setPlaceholderText("value")
+            edit.setFixedWidth(180)
+            bind(model, spec.flag, edit)
+            edit.setToolTip(spec.description)
+            lay.addWidget(edit)
+            input_w = edit
+        else:
+            edit = QLineEdit()
+            edit.setMaximumWidth(_GENERIC_LINE_EDIT_MAX_WIDTH)
+            bind(model, spec.flag, edit)
+            lay.addWidget(edit)
+            input_w = edit
+        lay.addStretch(1)
+        flag_lab = QLabel(f"[-{spec.flag}]")
+        flag_lab.setStyleSheet(
+            "QLabel { color: palette(mid); font-family: monospace; font-size: 8pt; }"
+        )
+        flag_lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(flag_lab)
+        return row, input_w
+
+
 def _build_group_boxes(options: list[OptionSpec], model: OptionModel) -> list[QGroupBox]:
-    forms: dict[str, QFormLayout] = {}
+    # Declarative engine: iterate over options and build 3-col rows per group, using VBox inside each GroupBox
+    # This replaces manual QFormLayout placement with a unified schema-driven generator.
     boxes: dict[str, QGroupBox] = {}
+    vboxes: dict[str, QVBoxLayout] = {}
     for group in advanced_groups.GROUP_ORDER:
         box = QGroupBox(group)
-        form = QFormLayout(box)
-        # Part 1 §2: use Expanding policy so options viewport isn't squashed to 50px
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        vb = QVBoxLayout(box)
+        vb.setSpacing(4)
+        vb.setContentsMargins(8, 12, 8, 8)
+        # Expanding so viewport isn't squashed
+        box.setSizePolicy(QVBoxLayout().sizeHint if False else box.sizePolicy())
         boxes[group] = box
-        forms[group] = form
+        vboxes[group] = vb
 
     for spec in options:
         if spec.flag in advanced_groups.EXCLUDED_FLAGS:
             continue
-        widget = (
-            _make_shared_widget(spec.flag, model)
-            if spec.flag in _SHARED_FLAGS
-            else (_make_generic_widget(spec, model))
-        )
-        widget.setToolTip(spec.description)
+        row, _inp = _build_3col_row(spec, model)
+        # ToolTip already set inside, but ensure row tooltip for description
+        row.setToolTip(spec.description)
         group = advanced_groups.group_for(spec.flag)
-        forms[group].addRow(_friendly_label(spec), widget)
+        vboxes[group].addWidget(row)
 
-    return [boxes[group] for group in advanced_groups.GROUP_ORDER if forms[group].rowCount() > 0]
+    # Only return groups that have rows
+    return [boxes[g] for g in advanced_groups.GROUP_ORDER if vboxes[g].count() > 0]
 
 
 def _form_label_for_field(form: QFormLayout, field: QWidget) -> QWidget | None:
@@ -345,26 +494,70 @@ class AdvancedPage(QWidget):
             for box in _build_group_boxes(options, model):
                 content_layout.addWidget(box)
                 self._group_boxes.append(box)
-                # Find form inside box
+                # New 3-col grid uses QVBoxLayout inside box, not QFormLayout — support both for backward compat
+                vbox: QVBoxLayout | None = None
                 form: QFormLayout | None = None
                 for child in box.children():
+                    if isinstance(child, QVBoxLayout):
+                        vbox = child
+                        break
                     if isinstance(child, QFormLayout):
                         form = child
                         break
-                if form is not None:
+                if vbox is not None:
+                    # 3-col path: each row is a QWidget with flag stored as property
+                    for idx in range(vbox.count()):
+                        item = vbox.itemAt(idx)
+                        if item is None:
+                            continue
+                        row_w = item.widget()
+                        if row_w is None:
+                            continue
+                        # Retrieve flag via property or tooltip
+                        flag = ""
+                        try:
+                            flag = str(row_w.property("flag") or "")
+                        except Exception:
+                            flag = ""
+                        if not flag:
+                            # Fallback: try to find spec via tooltip or label text inside row
+                            tip = row_w.toolTip()
+                            for s in options:
+                                if (
+                                    s.flag in tip
+                                    or _friendly_label(s) in tip
+                                    or s.description == tip
+                                ):
+                                    flag = s.flag
+                                    break
+                        if not flag:
+                            # Last resort: check row's children for flag label text
+                            for ch in row_w.findChildren(QLabel):
+                                txt = ch.text()
+                                if "[-" in txt:
+                                    try:
+                                        flag = txt.split("[-")[-1].split("]")[0].strip("-")
+                                    except Exception:
+                                        pass
+                                    if flag in {s.flag for s in options}:
+                                        break
+                        spec = next((s for s in options if s.flag == flag), None)
+                        if spec is not None:
+                            # For 3-col, the input widget is stored as second child or via property "input"
+                            # We hide/show the whole row widget for filtering
+                            self._row_entries.append((spec, row_w, box.title()))
+                elif form is not None:
                     self._group_forms.append(form)
                     for row in range(form.rowCount()):
                         label_item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
                         field_item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
                         field = field_item.widget() if field_item else None
                         if field is not None:
-                            # Recover flag from label — handles both "-flag" and "Friendly (-flag)"
                             label_text = ""
                             if label_item and label_item.widget():
                                 w = label_item.widget()
                                 if w is not None:
                                     txt = w.text()  # type: ignore[attr-defined]
-                                    # Friendly "Record to File (-mp4)" -> mp4
                                     if "(-" in txt and txt.strip().endswith(")"):
                                         try:
                                             label_text = txt.rsplit("(-", 1)[-1].rstrip(")").strip()
@@ -372,9 +565,7 @@ class AdvancedPage(QWidget):
                                             label_text = txt.lstrip("-").strip()
                                     else:
                                         label_text = txt.lstrip("-").strip()
-                                        # If still friendly without flag, fallback to tooltip mapping
                                         if label_text not in {s.flag for s in options}:
-                                            # Try to match via friendly title mapping
                                             for s in options:
                                                 if _friendly_label(s) == txt:
                                                     label_text = s.flag
@@ -395,13 +586,11 @@ class AdvancedPage(QWidget):
                     box.setCheckable(True)
                     box.setChecked(not collapsed)
 
-                    # When unchecked, hide rows (checked==expanded)
+                    # When unchecked, hide rows (checked==expanded) — supports both FormLayout (legacy) and VBox (new 3-col)
                     def _make_toggler(b: QGroupBox, k: str) -> object:
                         def _toggle(checked: bool) -> None:
-                            # checked means expanded
                             collapsed_now = not checked
                             settings.setValue(k, collapsed_now)
-                            # Hide/show field+label for each row in this box's form
                             for child in b.children():
                                 if isinstance(child, QFormLayout):
                                     form2 = child
@@ -413,12 +602,18 @@ class AdvancedPage(QWidget):
                                         if fld and fld.widget():
                                             fld.widget().setVisible(checked)  # type: ignore[union-attr]
                                     break
+                                elif isinstance(child, QVBoxLayout):
+                                    vb = child
+                                    for idx in range(vb.count()):
+                                        it = vb.itemAt(idx)
+                                        if it and it.widget():
+                                            it.widget().setVisible(checked)
+                                    break
 
                         return _toggle
 
                     # Initial state
                     was_checked = box.isChecked()
-                    # Apply initial visibility based on collapsed
                     for child in box.children():
                         if isinstance(child, QFormLayout):
                             f = child
@@ -429,6 +624,13 @@ class AdvancedPage(QWidget):
                                     lab.widget().setVisible(was_checked)  # type: ignore[union-attr]
                                 if fld and fld.widget():
                                     fld.widget().setVisible(was_checked)  # type: ignore[union-attr]
+                            break
+                        elif isinstance(child, QVBoxLayout):
+                            vb = child
+                            for idx in range(vb.count()):
+                                it = vb.itemAt(idx)
+                                if it and it.widget():
+                                    it.widget().setVisible(was_checked)
                             break
                     box.toggled.connect(_make_toggler(box, key))
             except Exception:  # noqa: BLE001, S110
@@ -524,6 +726,7 @@ class AdvancedPage(QWidget):
                         box.setChecked(is_expanded)
                         box.blockSignals(False)
                     box.setVisible(True)
+                    handled = False
                     for child in box.children():
                         if isinstance(child, QFormLayout):
                             form = child
@@ -534,12 +737,26 @@ class AdvancedPage(QWidget):
                                     lab.widget().setVisible(is_expanded)  # type: ignore[union-attr]
                                 if fld and fld.widget():
                                     fld.widget().setVisible(is_expanded)  # type: ignore[union-attr]
+                            handled = True
                             break
+                        elif isinstance(child, QVBoxLayout):
+                            vb = child
+                            for idx in range(vb.count()):
+                                it = vb.itemAt(idx)
+                                if it and it.widget():
+                                    it.widget().setVisible(is_expanded)
+                            handled = True
+                            break
+                    if not handled:
+                        # Fallback: show all row entries for this box
+                        for spec, w, grp in self._row_entries:
+                            if grp == box.title():
+                                w.setVisible(is_expanded)
                 # Hide container (both label and Clear button)
                 for attr in ("_filter_no_results_container", "_filter_no_results"):
-                    w = getattr(self, attr, None)
-                    if w is not None:
-                        w.hide()
+                    w2: QWidget | None = getattr(self, attr, None)  # type: ignore[assignment]
+                    if w2 is not None:
+                        w2.hide()
                 return
 
             # Evaluate per-row match: flag, description, group
@@ -604,8 +821,8 @@ class AdvancedPage(QWidget):
                         box.blockSignals(False)
 
             for attr in ("_filter_no_results_container", "_filter_no_results"):
-                w = getattr(self, attr, None)
-                if w is not None:
-                    w.setVisible(not visible_any)
+                w3: QWidget | None = getattr(self, attr, None)  # type: ignore[assignment]
+                if w3 is not None:
+                    w3.setVisible(not visible_any)
         except Exception:  # noqa: BLE001, S110
             pass

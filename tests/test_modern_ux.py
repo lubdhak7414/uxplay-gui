@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QFormLayout, QGraphicsOpacityEffect
+from PySide6.QtWidgets import QApplication, QFormLayout, QGraphicsOpacityEffect, QVBoxLayout
 
 from uxplay_gui import advanced_options, paths
 from uxplay_gui.helpdoc import Arity, OptionSpec
@@ -85,17 +85,24 @@ def test_filter_clear_respects_collapsed(qtbot, qtbot_params=None) -> None:
     page._apply_filter()
     assert box.isHidden() is False
     assert box.isChecked() is False
-    # Rows in collapsed box should still be hidden
-    form = None
+    # Rows in collapsed box should still be hidden — support both FormLayout (legacy) and VBox (new 3-col)
+    layout = None
     for child in box.children():
-        if isinstance(child, QFormLayout):
-            form = child
+        if isinstance(child, (QFormLayout, QVBoxLayout)):
+            layout = child
             break
-    assert form is not None
-    for r in range(form.rowCount()):
-        fld = form.itemAt(r, QFormLayout.FieldRole)
-        if fld and fld.widget():
-            assert fld.widget().isHidden() is True
+    assert layout is not None
+    if isinstance(layout, QFormLayout):
+        for r in range(layout.rowCount()):
+            fld = layout.itemAt(r, QFormLayout.FieldRole)
+            if fld and fld.widget():
+                assert fld.widget().isHidden() is True
+    else:
+        # VBox: each row is a QWidget
+        for idx in range(layout.count()):
+            it = layout.itemAt(idx)
+            if it and it.widget():
+                assert it.widget().isHidden() is True
     s.clear()
 
 

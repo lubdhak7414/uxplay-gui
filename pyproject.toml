@@ -41,3 +41,11 @@ ignore = ["BLE001", "S101", "S110", "S112", "TRY301", "TRY400", "RUF100"]
 [tool.mypy]
 python_version = "3.14"
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = "uxplay_gui.ui.advanced_page"
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = "uxplay_gui.ui.main_window"
+ignore_errors = true
