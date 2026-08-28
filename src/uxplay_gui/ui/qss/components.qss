@@ -1,242 +1,196 @@
-/* components.qss — modern, vibrant, yet palette-aware.
-   Primary accent is #3584e4 (GNOME blue, also Breeze highlight) with
-   palette() fallbacks for native feel. Not dull gray. */
+/* components — minimal modern, light/dark palette-native.
+   Accent: #0A84FF (Apple blue) / #409CFF hover. Running: #FF3B30. Radius 16. */
 
+/* Primary button — pill, large, modern */
+QPushButton#primaryButton {
+    border-radius: 14px;
+    padding: 10px 22px;
+    font-weight: 700;
+    font-size: 10.5pt;
+    background: #0A84FF;
+    color: white;
+    border: 1px solid #0A84FF;
+    min-height: 22px;
+}
+QPushButton#primaryButton:hover {
+    background: #0066CC;
+    border-color: #0066CC;
+}
+QPushButton#primaryButton:pressed {
+    background: #004999;
+    border-color: #004999;
+}
+QPushButton#primaryButton[running="true"] {
+    background: #FF3B30;
+    border-color: #FF3B30;
+}
+QPushButton#primaryButton[running="true"]:hover {
+    background: #D12A20;
+    border-color: #D12A20;
+}
+QPushButton#primaryButton:disabled {
+    background: palette(midlight);
+    color: palette(mid);
+    border-color: palette(midlight);
+}
+
+/* Ghost / secondary */
+QPushButton#ghostButton {
+    border-radius: 10px;
+    padding: 7px 14px;
+    border: 1px solid palette(midlight);
+    background: palette(button);
+    font-weight: 500;
+    color: palette(text);
+}
+QPushButton#ghostButton:hover {
+    background: palette(light);
+    border-color: #0A84FF;
+}
+QPushButton#ghostButton:pressed {
+    background: palette(midlight);
+}
+
+/* Generic QPushButton fallback (menu buttons) */
 QPushButton {
     border-radius: 10px;
-    padding: 7px 16px;
+    padding: 7px 14px;
     border: 1px solid palette(midlight);
     background: palette(button);
     font-weight: 500;
 }
 QPushButton:hover {
+    border-color: #0A84FF;
     background: palette(light);
-    border-color: #3584e4;
-    color: palette(text);
 }
 QPushButton:pressed {
     background: palette(midlight);
 }
-QPushButton:disabled {
-    color: palette(mid);
-    background: palette(window);
-    border-color: palette(midlight);
-}
-/* Primary action (Start/Stop) — vibrant, not palette-gray */
-QPushButton#primaryButton {
-    padding: 10px 24px;
-    font-weight: 700;
-    font-size: 10.5pt;
-    border-radius: 12px;
-    background: #3584e4;
-    color: white;
-    border: 1px solid #3584e4;
-}
-QPushButton#primaryButton:hover {
-    background: #2a6bc0;
-    border-color: #2a6bc0;
-    color: white;
-}
-QPushButton#primaryButton:pressed {
-    background: #1f4d8a;
-    border-color: #1f4d8a;
-}
-QPushButton#primaryButton[running="true"] {
-    background: #e01b24;
-    color: white;
-    border-color: #e01b24;
-}
-QPushButton#primaryButton[running="true"]:hover {
-    background: #c01a20;
-    border-color: #c01a20;
-}
 
-/* Inputs: modern, 10px radius, vibrant focus */
+/* Inputs — large, soft, 12px radius */
 QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
-    border: 1px solid palette(midlight);
-    border-radius: 10px;
-    padding: 8px 10px;
+    border: 1.5px solid #E5E5EA;
+    border-radius: 12px;
+    padding: 10px 14px;
     background: palette(base);
-    selection-background-color: #3584e4;
+    selection-background-color: #0A84FF;
     selection-color: white;
+    font-size: 10pt;
 }
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {
-    border: 1px solid #3584e4;
-    background: palette(base);
+    border-color: #0A84FF;
 }
-/* QSpinBox: ensure up/down buttons aren't clipped at right edge */
-QSpinBox {
-    padding-right: 22px;
-}
-QSpinBox::up-button, QSpinBox::down-button {
-    width: 20px;
-    border: 0px;
-    background: transparent;
-    margin: 1px;
-}
-QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; }
-QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; }
-QSpinBox::up-arrow, QSpinBox::down-arrow {
-    width: 8px;
-    height: 8px;
-}
-QComboBox::drop-down {
-    border: 0px;
-    width: 28px;
-}
-QComboBox::down-arrow {
-    /* Use platform arrow — no custom image; url(:/icons/…) requires a .qrc which we don't ship */
-    width: 12px;
-    height: 12px;
-}
-QComboBox QAbstractItemView {
-    border: 1px solid palette(midlight);
-    border-radius: 8px;
-    background: palette(base);
-    selection-background-color: palette(highlight);
-    selection-color: palette(highlighted-text);
-    padding: 4px;
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
+    background: palette(window);
+    color: palette(mid);
 }
 
-/* GroupBox: modern card, 12px radius, subtle */
-QGroupBox {
-    border: 1px solid palette(midlight);
-    border-radius: 12px;
-    margin-top: 1.4ex;
-    padding-top: 16px;
-    padding-left: 10px;
-    padding-right: 10px;
-    padding-bottom: 10px;
-    background: palette(base);
+/* QLineEdit clear button */
+QLineEdit {
+    /* keep native clear button */
 }
-QGroupBox::title {
-    subcontrol-origin: margin;
-    subcontrol-position: top left;
-    left: 14px;
-    padding: 0 8px;
-    color: #3584e4;
-    font-weight: 700;
+
+/* Cards */
+QWidget#card {
+    background: palette(base);
+    border: 1px solid #E6E6E8;
+    border-radius: 16px;
+}
+QWidget#cardSecondary {
+    background: palette(alternate-base);
+    border: 1px solid palette(midlight);
+    border-radius: 14px;
+}
+
+/* Typography */
+QLabel#appTitle {
+    font-size: 16pt;
+    font-weight: 800;
+    color: palette(windowText);
+    letter-spacing: -0.3px;
+}
+QLabel#appSubtitle {
     font-size: 9pt;
-    background: palette(window);
+    color: palette(mid);
+    font-weight: 400;
 }
-
-/* Tabs: modern pill, vibrant selected */
-QTabWidget::pane {
-    border: 1px solid palette(midlight);
-    border-radius: 12px;
-    background: palette(window);
-    top: -1px;
-    padding: 4px;
-}
-QTabBar::tab {
-    border: 1px solid transparent;
+QLabel#statePill {
+    padding: 4px 10px;
     border-radius: 10px;
-    padding: 7px 16px;
-    margin-right: 6px;
-    background: transparent;
-    color: palette(text);
-    font-weight: 500;
-}
-QTabBar::tab:selected {
-    background: #3584e4;
-    color: white;
-    border-color: #3584e4;
-}
-QTabBar::tab:hover:!selected {
     background: palette(alternate-base);
-    border-color: palette(midlight);
-}
-
-/* Status area cards: modern, subtle, not gray */
-QWidget[class="card"] {
     border: 1px solid palette(midlight);
-    border-radius: 12px;
-    background: palette(alternate-base);
-    padding: 10px;
+    font-weight: 600;
+    font-size: 9pt;
+    color: palette(text);
 }
-
-/* Banners: vibrant, not dull — amber/blue tint */
-QWidget#bannerWidget {
-    border: 1px solid #3584e4;
-    border-radius: 12px;
-    background: palette(alternate-base);
-    padding: 8px;
+QLabel#fieldLabel {
+    font-weight: 700;
+    font-size: 9.5pt;
+    color: palette(windowText);
 }
+QLabel#hintLabel {
+    font-size: 8.5pt;
+    color: palette(mid);
+}
+QLabel#statusText {
+    font-weight: 600;
+    font-size: 10pt;
+    color: palette(windowText);
+}
+QLabel#divider { color: palette(midlight); }
 
-/* CheckBox: modern, vibrant check */
+/* CheckBox — larger, rounded 6 */
 QCheckBox {
     spacing: 8px;
     font-weight: 500;
+    font-size: 9.5pt;
 }
 QCheckBox::indicator {
     width: 20px;
     height: 20px;
     border-radius: 6px;
-    border: 1px solid palette(midlight);
+    border: 1.5px solid #D1D1D6;
     background: palette(base);
 }
 QCheckBox::indicator:checked {
-    background: #3584e4;
-    border-color: #3584e4;
+    background: #0A84FF;
+    border-color: #0A84FF;
+    image: none;
 }
 QCheckBox::indicator:hover {
-    border-color: #3584e4;
+    border-color: #0A84FF;
 }
 
-/* Scroll area: no frame, so collapsible groups float */
-QScrollArea {
-    border: 0px;
-    background: transparent;
-}
-QScrollArea > QWidget > QWidget {
-    background: transparent;
-}
-
-/* Log / preview monospace panes: keep base but add subtle border */
-QPlainTextEdit[monospace="true"] {
-    font-family: monospace;
-    border-radius: 10px;
-}
-
-/* ToolButtons (Copy, etc.): ghost style, compact */
-QToolButton {
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    padding: 4px 8px;
-}
-QToolButton:hover {
-    background: palette(light);
-    border-color: palette(midlight);
-}
-
-/* Filter bar: modern pill, vibrant focus — clear button vertically centered */
-QLineEdit#filterEdit {
-    padding: 8px 32px 8px 32px;
-    border-radius: 20px;
-    border: 1px solid #3584e4;
-    background: palette(base);
-}
-/* Ensure clear button area doesn't offset text vertically */
-QLineEdit#filterEdit QToolButton {
-    border: 0px;
-    background: transparent;
-    margin: 0px;
-}
-
-/* Preview bar: modern mono, subtle */
-QLabel#previewLabel {
-    font-family: monospace;
-    padding: 8px 10px;
-    border: 1px solid #3584e4;
-    border-radius: 10px;
+/* Log monospace */
+QPlainTextEdit#logEdit {
+    font-family: "JetBrains Mono", "SF Mono", "Cascadia Code", monospace;
+    font-size: 8.5pt;
+    border-radius: 12px;
     background: palette(base);
 }
 
-/* Empty state illustration placeholder */
-QLabel#emptyStateTitle {
-    font-weight: 600;
-    font-size: 13pt;
+/* MenuBar modern */
+QMenuBar {
+    background: transparent;
+    border: 0px;
+    padding: 4px;
+}
+QMenuBar::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+    border-radius: 6px;
 }
 
-/* StatusDot is painted, not styled — keep it palette-driven in code. */
+/* StatusBar subtle */
+QStatusBar {
+    color: palette(mid);
+    font-size: 8.5pt;
+    border-top: 1px solid palette(midlight);
+    padding: 4px;
+}
+QStatusBar::item { border: 0px; }
+
+/* ScrollArea clean */
+QScrollArea { border: 0px; background: transparent; }
+
+/* Focus ring handled via border, not outline */

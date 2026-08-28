@@ -1,20 +1,12 @@
-/* tokens.qss — modern vibrant tokens. Accent #3584e4 (GNOME/Breeze blue)
-   with palette() fallbacks for native feel. Radius 12dp, spacing 8dp base. */
-
+/* tokens — minimal modern. System font, generous whitespace, palette-aware. */
 * {
-    font-family: "Cantarell", "Inter", "Noto Sans", sans-serif;
-}
-
-/* Surfaces: vibrant but still palette-aware */
-QMainWindow, QWidget {
-    /* palette(window) is native; we add modern radius/border via components */
+    font-family: "Inter", "SF Pro Text", "Cantarell", "Segoe UI", "Noto Sans", sans-serif;
 }
 
 QMainWindow {
     background: palette(window);
 }
 
-/* Spacing: 8px base, 6px tight, 12px looser, 16px double — modern airy */
 QWidget {
-    /* ensure crisp text */
+    /* crisp text */
 }
