@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QDialog,
     QHBoxLayout,
@@ -57,6 +58,8 @@ class PortDialog(QDialog):
         self.spin.setRange(1024, 65535)
         self.spin.setValue(35000)
         self.spin.setMinimumWidth(140)
+        # hide the two tiny arrow icons on the right — they clip with the modern pill style
+        self.spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         row.addWidget(self.spin)
         row.addStretch(1)
         lay.addLayout(row)
@@ -211,20 +214,24 @@ class PortFirewallPage(QWizardPage):
         self.fw_summary.setWordWrap(True)
         fl.addWidget(self.fw_summary)
 
-        self.fw_cmd = QLabel()
-        self.fw_cmd.setObjectName("hintLabel")
-        self.fw_cmd.setWordWrap(True)
-        self.fw_cmd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.fw_cmd.setStyleSheet("QLabel { font-family: monospace; background: #FFFFFF; border: 1px solid #D1D1D6; border-radius: 8px; padding: 8px; }")
-        fl.addWidget(self.fw_cmd)
+        # per-line commands — each row has mono label + Copy button
+        self.fw_cmds_container = QWidget()
+        self.fw_cmds_layout = QVBoxLayout(self.fw_cmds_container)
+        self.fw_cmds_layout.setContentsMargins(0, 0, 0, 0)
+        self.fw_cmds_layout.setSpacing(6)
+        fl.addWidget(self.fw_cmds_container)
 
-        copy_row = QHBoxLayout()
-        self.copy_btn = QPushButton("Copy firewall command")
+        copy_all_row = QHBoxLayout()
+        self.copy_btn = QPushButton("Copy all")
         self.copy_btn.setObjectName("ghostButton")
+        self.copy_btn.setToolTip("Copy all 3 lines at once — paste runs each line")
         self.copy_btn.clicked.connect(self._on_copy)
-        copy_row.addWidget(self.copy_btn)
-        copy_row.addStretch(1)
-        fl.addLayout(copy_row)
+        copy_all_row.addWidget(self.copy_btn)
+        copy_all_hint = QLabel("or copy each line separately")
+        copy_all_hint.setObjectName("hintLabel")
+        copy_all_row.addWidget(copy_all_hint)
+        copy_all_row.addStretch(1)
+        fl.addLayout(copy_all_row)
 
         self.fw_detail = QLabel()
         self.fw_detail.setObjectName("hintLabel")
@@ -279,11 +286,11 @@ class PortFirewallPage(QWizardPage):
             self.fw_summary.setText(raw)
             cmds = firewall_commands(st, ports)
             self._cmds = cmds
-            self.fw_cmd.setText("\n".join(cmds))
+            self._rebuild_firewall_rows(cmds)
         except Exception:
             self.fw_summary.setText("Firewall: could not determine commands.")
             self._cmds = []
-            self.fw_cmd.setText("")
+            self._rebuild_firewall_rows([])
 
         # detection
         try:
@@ -293,6 +300,49 @@ class PortFirewallPage(QWizardPage):
             self.fw_detail.setText(f"Detected: {tool} (active={active}) — commands above always include 5353/udp for mDNS.")
         except Exception:
             self.fw_detail.setText("Firewall detection unavailable — commands above are still valid (ufw).")
+
+    def _rebuild_firewall_rows(self, cmds: list[str]) -> None:
+        # clear old rows
+        while self.fw_cmds_layout.count():
+            item = self.fw_cmds_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+            lay = item.layout()
+            if lay is not None:
+                while lay.count():
+                    sub = lay.takeAt(0)
+                    ww = sub.widget()
+                    if ww is not None:
+                        ww.deleteLater()
+        for cmd in cmds:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            lab = QLabel(cmd)
+            lab.setObjectName("hintLabel")
+            lab.setStyleSheet("QLabel { font-family: monospace; background: #FFFFFF; border: 1px solid #D1D1D6; border-radius: 8px; padding: 6px 10px; }")
+            lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            rl.addWidget(lab, stretch=1)
+            btn = QPushButton("Copy")
+            btn.setObjectName("ghostButton")
+            btn.setFixedWidth(64)
+            btn.clicked.connect(lambda _c=False, c=cmd, b=btn: self._on_copy_one(c, b))  # noqa: B023
+            rl.addWidget(btn)
+            self.fw_cmds_layout.addWidget(row)
+
+    def _on_copy_one(self, cmd: str, btn: QPushButton) -> None:
+        try:
+            QApplication.clipboard().setText(cmd)
+            orig = btn.text()
+            btn.setText("Copied!")
+            btn.setEnabled(False)
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(1200, lambda: (btn.setText(orig), btn.setEnabled(True)))
+        except Exception:
+            pass
 
     def _on_change_port(self) -> None:
         dlg = PortDialog(self._model, self)
@@ -309,6 +359,10 @@ class PortFirewallPage(QWizardPage):
             text = "\n".join(getattr(self, "_cmds", []))
             if text:
                 QApplication.clipboard().setText(text)
-                QMessageBox.information(self, "Copied", "Firewall commands copied — paste in a terminal (may need sudo).")
+                QMessageBox.information(
+                    self,
+                    "Copied",
+                    "All commands copied — paste in a terminal, each line runs separately (needs sudo).",
+                )
         except Exception:
             pass
