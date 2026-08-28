@@ -55,7 +55,7 @@ def _bullet_row(text: str) -> QWidget:
 class _IntroPage(QWizardPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle("Welcome to UxPlay GUI")
+        self.setTitle("Step 1: System Checks")
         self.setSubTitle("A launcher for the UxPlay AirPlay server — not a reimplementation.")
         lay = QVBoxLayout(self)
         lay.setSpacing(12)
@@ -170,9 +170,9 @@ def _check_row(
 class _PreflightPage(QWizardPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle("Preflight")
+        self.setTitle("Step 2: Configuration")
         self.setSubTitle(
-            "Green = ready, red = action needed — all fixes are copy-paste, never auto-run."
+            "Green means ready and red means action is needed — all fixes are copy-paste, we never run them automatically."
         )
         # Content is built in initializePage; scroll only when needed — avoids always-visible scrollbar with 5 items
         outer = QVBoxLayout(self)
@@ -315,8 +315,10 @@ class _PreflightPage(QWizardPage):
 class _FinishPage(QWizardPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle("You're set")
-        self.setSubTitle("Simple → Start. Advanced → filter & preview. Help → diagnostics.")
+        self.setTitle("Step 3: Ready")
+        self.setSubTitle(
+            "You are set — start the server from the Simple tab. Use Advanced to filter options and preview the config. Open Help for diagnostics."
+        )
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         lay.setContentsMargins(12, 12, 12, 12)

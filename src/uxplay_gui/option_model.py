@@ -138,20 +138,49 @@ def bind_optional(
 
 
 def bind_sink_combo(model: OptionModel, flag: str, combo: QComboBox, none_label: str) -> None:
-    """Bind a sink QComboBox where one item (`none_label`, e.g. "No video
-    (audio only)") represents `-vs 0` / `-as 0` rather than a literal sink
-    name. Both Simple and Advanced pages construct their vs/as combo the
-    same way through this adapter, so the two widgets — bound to the same
-    OptionModel key — always agree on what they display."""
-    _wire(
-        model,
-        flag,
-        lambda: "0" if combo.currentText() == none_label else combo.currentText(),
-        lambda v: combo.setCurrentIndex(
-            combo.findText(none_label) if v in ("", "0") else max(combo.findText(v), 0)
-        ),
-        combo.currentTextChanged,
-    )
+    """Bind sink combo where display is human-readable but data is raw sink.
+    Supports both currentText == raw (legacy) and userData == raw (new).
+    """
+
+    def _get() -> str:
+        try:  # noqa: BLE001, S110
+            data = combo.currentData()
+            if data is not None and str(data) != "":
+                return str(data)
+        except Exception:  # noqa: BLE001, S110
+            pass
+        return "0" if combo.currentText() == none_label else combo.currentText()
+
+    def _set(v: str) -> None:
+        if v in ("", "0"):
+            idx = combo.findText(none_label)
+            if idx < 0:
+                try:  # noqa: BLE001
+                    idx = combo.findData("0")
+                except Exception:  # noqa: BLE001
+                    idx = 0
+            combo.setCurrentIndex(max(idx, 0))
+            return
+        try:  # noqa: BLE001
+            idx = combo.findData(v)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+                return
+        except Exception:  # noqa: BLE001, S110
+            pass
+        idx2 = combo.findText(v)
+        if idx2 >= 0:
+            combo.setCurrentIndex(idx2)
+        else:
+            # Try display name contains raw: e.g. "Wayland Display (waylandsink)" contains "waylandsink"
+            for i in range(combo.count()):
+                txt = combo.itemText(i)
+                dat = combo.itemData(i)
+                if str(dat) == v or v in txt:
+                    combo.setCurrentIndex(i)
+                    return
+
+    _wire(model, flag, _get, _set, combo.currentTextChanged)
 
 
 def _combo_setter(widget: QComboBox) -> Callable[[str], None]:

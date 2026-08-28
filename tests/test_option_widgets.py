@@ -81,17 +81,26 @@ def test_make_video_combo(qtbot) -> None:
 
     sinks = available_sinks(VIDEO_SINK_CANDIDATES)
     if sinks:
-        combo.setCurrentText(sinks[0])
+        # Human-readable display: find via data, not text
+        idx = combo.findData(sinks[0])
+        if idx < 0:
+            idx = combo.findText(sinks[0])
+        assert idx >= 0
+        combo.setCurrentIndex(idx)
         assert model.get("vs") == sinks[0]
 
-        combo.setCurrentText(NO_VIDEO)
+        idx_no = combo.findText(NO_VIDEO)
+        if idx_no < 0:
+            idx_no = combo.findData("0")
+        combo.setCurrentIndex(idx_no)
         assert model.get("vs") == "0"
 
         model.set("vs", sinks[0])
-        assert combo.currentText() == sinks[0]
+        # Human display: currentText is "Wayland Display (waylandsink)" — check data or contains
+        assert combo.currentData() == sinks[0] or sinks[0] in combo.currentText()
 
     model.set("vs", "0")
-    assert combo.currentText() == NO_VIDEO
+    assert combo.currentText() == NO_VIDEO or combo.currentData() == "0"
 
 
 def test_make_audio_combo(qtbot) -> None:
@@ -101,17 +110,24 @@ def test_make_audio_combo(qtbot) -> None:
 
     sinks = available_sinks(AUDIO_SINK_CANDIDATES)
     if sinks:
-        combo.setCurrentText(sinks[0])
+        idx = combo.findData(sinks[0])
+        if idx < 0:
+            idx = combo.findText(sinks[0])
+        assert idx >= 0
+        combo.setCurrentIndex(idx)
         assert model.get("as") == sinks[0]
 
-        combo.setCurrentText(NO_AUDIO)
+        idx_no = combo.findText(NO_AUDIO)
+        if idx_no < 0:
+            idx_no = combo.findData("0")
+        combo.setCurrentIndex(idx_no)
         assert model.get("as") == "0"
 
         model.set("as", sinks[0])
-        assert combo.currentText() == sinks[0]
+        assert combo.currentData() == sinks[0] or sinks[0] in combo.currentText()
 
     model.set("as", "0")
-    assert combo.currentText() == NO_AUDIO
+    assert combo.currentText() == NO_AUDIO or combo.currentData() == "0"
 
 
 def test_make_port_row(qtbot) -> None:

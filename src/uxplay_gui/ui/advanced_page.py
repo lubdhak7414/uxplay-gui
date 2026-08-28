@@ -16,9 +16,11 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -182,12 +184,50 @@ def _make_shared_widget(flag: str, model: OptionModel) -> QWidget:
     return row
 
 
+# Human-readable titles for cryptic flags — spec Part 1 §4 self-describing
+_FRIENDLY_TITLES = {
+    "h265": "Enable H.265 (HEVC) Video Mode",
+    "vs": "Video Sink",
+    "as": "Audio Sink",
+    "nh": "Append Hostname Suffix",
+    "pin": "Require PIN",
+    "mp4": "Record to File",
+    "p": "Fixed Network Port",
+    "n": "Server Name",
+    "fps": "Target Framerate",
+    "vd": "Video Decoder",
+    "asock": "Unix Socket",
+    "ca": "Audio Codec",
+}
+
+
+def _friendly_label(spec: OptionSpec) -> str:
+    base = _FRIENDLY_TITLES.get(spec.flag, spec.flag)
+    # Show both primary title and technical flag, e.g. Enable H.265 (-h265)
+    if spec.flag in _FRIENDLY_TITLES and spec.flag not in (
+        "n",
+        "nh",
+        "p",
+        "pin",
+        "mp4",
+        "vs",
+        "as",
+    ):
+        return f"{base}  (-{spec.flag})"
+    # For simple flags, keep technical suffix for clarity
+    if spec.flag not in ("n", "nh"):
+        return f"{base}  (-{spec.flag})" if len(spec.flag) <= 4 else base
+    return base
+
+
 def _build_group_boxes(options: list[OptionSpec], model: OptionModel) -> list[QGroupBox]:
     forms: dict[str, QFormLayout] = {}
     boxes: dict[str, QGroupBox] = {}
     for group in advanced_groups.GROUP_ORDER:
         box = QGroupBox(group)
         form = QFormLayout(box)
+        # Part 1 §2: use Expanding policy so options viewport isn't squashed to 50px
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         boxes[group] = box
         forms[group] = form
 
@@ -201,7 +241,7 @@ def _build_group_boxes(options: list[OptionSpec], model: OptionModel) -> list[QG
         )
         widget.setToolTip(spec.description)
         group = advanced_groups.group_for(spec.flag)
-        forms[group].addRow(f"-{spec.flag}", widget)
+        forms[group].addRow(_friendly_label(spec), widget)
 
     return [boxes[group] for group in advanced_groups.GROUP_ORDER if forms[group].rowCount() > 0]
 
@@ -308,12 +348,27 @@ class AdvancedPage(QWidget):
                         field_item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
                         field = field_item.widget() if field_item else None
                         if field is not None:
-                            # Recover spec via tooltip or label text
+                            # Recover flag from label — handles both "-flag" and "Friendly (-flag)"
                             label_text = ""
                             if label_item and label_item.widget():
                                 w = label_item.widget()
                                 if w is not None:
-                                    label_text = w.text().lstrip("-")  # type: ignore[attr-defined]
+                                    txt = w.text()  # type: ignore[attr-defined]
+                                    # Friendly "Record to File (-mp4)" -> mp4
+                                    if "(-" in txt and txt.strip().endswith(")"):
+                                        try:
+                                            label_text = txt.rsplit("(-", 1)[-1].rstrip(")").strip()
+                                        except Exception:
+                                            label_text = txt.lstrip("-").strip()
+                                    else:
+                                        label_text = txt.lstrip("-").strip()
+                                        # If still friendly without flag, fallback to tooltip mapping
+                                        if label_text not in {s.flag for s in options}:
+                                            # Try to match via friendly title mapping
+                                            for s in options:
+                                                if _friendly_label(s) == txt:
+                                                    label_text = s.flag
+                                                    break
                                 else:
                                     label_text = ""
                             spec = next((s for s in options if s.flag == label_text), None)
@@ -369,7 +424,11 @@ class AdvancedPage(QWidget):
             except Exception:  # noqa: BLE001, S110
                 pass
 
-            # No-results placeholder — stronger styling with icon, not faint floating text
+            # No-results placeholder — dashed card with interactive Clear Search (Part 1 §4)
+            self._filter_no_results_container = QWidget()
+            no_lay = QVBoxLayout(self._filter_no_results_container)
+            no_lay.setContentsMargins(0, 8, 0, 8)
+            no_lay.setSpacing(8)
             self._filter_no_results = QLabel(
                 "⟡  No options match the filter — try a different keyword or clear the search."
             )
@@ -379,8 +438,24 @@ class AdvancedPage(QWidget):
                 "QLabel { color: palette(text); background: palette(alternate-base); "
                 "border: 1px dashed palette(midlight); border-radius: 10px; padding: 18px; font-weight: 500; }"
             )
-            self._filter_no_results.hide()
-            content_layout.addWidget(self._filter_no_results)
+            no_lay.addWidget(self._filter_no_results)
+            self._filter_clear_button = QPushButton("Clear Search")
+            self._filter_clear_button.setToolTip("Clear filter and show all options")
+            self._filter_clear_button.clicked.connect(
+                lambda: (
+                    self._filter_bar.edit.clear()
+                    if self._filter_bar and hasattr(self._filter_bar, "edit")
+                    else None
+                )
+            )
+            # Center button
+            btn_row = QHBoxLayout()
+            btn_row.addStretch(1)
+            btn_row.addWidget(self._filter_clear_button)
+            btn_row.addStretch(1)
+            no_lay.addLayout(btn_row)
+            self._filter_no_results_container.hide()
+            content_layout.addWidget(self._filter_no_results_container)
             content_layout.addStretch(1)
             scroll.setWidget(content)
             layout.addWidget(scroll, stretch=1)
@@ -450,8 +525,11 @@ class AdvancedPage(QWidget):
                                 if fld and fld.widget():
                                     fld.widget().setVisible(is_expanded)  # type: ignore[union-attr]
                             break
-                if self._filter_no_results:
-                    self._filter_no_results.hide()
+                # Hide container (both label and Clear button)
+                for attr in ("_filter_no_results_container", "_filter_no_results"):
+                    w = getattr(self, attr, None)
+                    if w is not None:
+                        w.hide()
                 return
 
             # Evaluate per-row match: flag, description, group
@@ -515,7 +593,9 @@ class AdvancedPage(QWidget):
                         box.setChecked(True)
                         box.blockSignals(False)
 
-            if self._filter_no_results:
-                self._filter_no_results.setVisible(not visible_any)
+            for attr in ("_filter_no_results_container", "_filter_no_results"):
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setVisible(not visible_any)
         except Exception:  # noqa: BLE001, S110
             pass

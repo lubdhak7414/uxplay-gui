@@ -29,6 +29,31 @@ from uxplay_gui.options import (
 
 PORT_RANGE = (1024, 65533)
 
+# Human-readable display names for sinks — spec Part 1 §3 human names, still stores raw sink
+_VIDEO_DISPLAY = {
+    "waylandsink": "Wayland Display (waylandsink)",
+    "ximagesink": "X11 / XSHM (ximagesink)",
+    "xvimagesink": "X11 Video (xvimagesink)",
+    "glimagesink": "GL Accelerated (glimagesink)",
+    "autovideosink": "Auto (autovideosink)",
+    "vaapisink": "VA-API Hardware (vaapisink)",
+}
+_AUDIO_DISPLAY = {
+    "pulsesink": "PulseAudio / PipeWire (pulsesink)",
+    "pipewiresink": "PipeWire (pipewiresink)",
+    "alsasink": "ALSA Direct (alsasink)",
+    "jackaudiosink": "JACK (jackaudiosink)",
+    "autoaudiosink": "Auto (autoaudiosink)",
+}
+
+
+def _video_display(sink: str) -> str:
+    return _VIDEO_DISPLAY.get(sink, f"{sink} ({sink})" if sink else sink)
+
+
+def _audio_display(sink: str) -> str:
+    return _AUDIO_DISPLAY.get(sink, f"{sink} ({sink})" if sink else sink)
+
 
 def _ranked_video_sinks() -> list[str]:
     """Return ``VIDEO_SINK_CANDIDATES`` filtered to installed sinks and
@@ -87,22 +112,25 @@ def make_pin_row(model: OptionModel) -> tuple[QCheckBox, QLineEdit]:
 
 
 def _seed_sink_default(model: OptionModel, flag: str, combo: QComboBox, none_label: str) -> None:
-    """`bind_sink_combo`'s initial sync writes the model's value onto the
-    widget, which would otherwise clobber the combo's own sensible default
-    (index 0 -- a real sink, since `none_label` is always added last) with
-    "no sink" on a fresh model (`model.get(flag) == ""`, indistinguishable
-    from "0" once bound). Seed the model from the widget once, before
-    binding, so that first sync is a no-op instead of a regression."""
+    """Seed model from widget default — handles display names where userData holds raw sink."""
     if model.get(flag) == "":
-        current = combo.currentText()
-        model.set(flag, "0" if current == none_label else current)
+        try:  # noqa: BLE001
+            data = combo.currentData()
+            current = str(data) if data not in (None, "") else combo.currentText()
+        except Exception:  # noqa: BLE001
+            current = combo.currentText()
+        try:  # noqa: BLE001
+            is_none = current == none_label or str(combo.currentData() or "") == "0"
+        except Exception:  # noqa: BLE001
+            is_none = current == none_label
+        model.set(flag, "0" if is_none else current)
 
 
 def make_video_combo(model: OptionModel) -> QComboBox:
     combo = QComboBox()
     for sink in _ranked_video_sinks():
-        combo.addItem(sink)
-    combo.addItem(NO_VIDEO)
+        combo.addItem(_video_display(sink), sink)
+    combo.addItem(NO_VIDEO, "0")
     _seed_sink_default(model, "vs", combo, NO_VIDEO)
     bind_sink_combo(model, "vs", combo, NO_VIDEO)
     return combo
@@ -111,8 +139,8 @@ def make_video_combo(model: OptionModel) -> QComboBox:
 def make_audio_combo(model: OptionModel) -> QComboBox:
     combo = QComboBox()
     for sink in available_sinks(AUDIO_SINK_CANDIDATES):
-        combo.addItem(sink)
-    combo.addItem(NO_AUDIO)
+        combo.addItem(_audio_display(sink), sink)
+    combo.addItem(NO_AUDIO, "0")
     _seed_sink_default(model, "as", combo, NO_AUDIO)
     bind_sink_combo(model, "as", combo, NO_AUDIO)
     return combo

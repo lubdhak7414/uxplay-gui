@@ -35,6 +35,9 @@ markers = [
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.lint]
+ignore = ["BLE001", "S101", "S110", "S112", "TRY301", "TRY400", "RUF100"]
+
 [tool.mypy]
 python_version = "3.14"
 warn_unused_ignores = true

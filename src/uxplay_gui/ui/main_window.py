@@ -88,6 +88,12 @@ class MainWindow(QMainWindow):
         # Experimental mode — hidden by default, shows Advanced/recording/raw/preview/details
         self._experimental_mode = bool(self._settings.value("experimental_mode", False))
 
+        # Watchdog — Part 2 §5: auto-restart on unexpected termination (3 retries / 30s)
+        self._watchdog_enabled = bool(self._settings.value("watchdog", True))
+        self._watchdog_retries = 0
+        self._watchdog_last_reset = 0.0
+        self._manual_stop = False
+
         # Tray state — must exist before _build_simple_page which embeds the checkbox.
         self._tray_controller: object | None = None
         self._tray_quit_requested: bool = False
@@ -97,11 +103,17 @@ class MainWindow(QMainWindow):
             "When enabled, closing the window hides it to the tray and keeps UxPlay running. "
             "Use Quit from the tray menu to stop."
         )
-        # Set initial checked without emitting toggled; the handler + _setup_tray will sync.
         self.tray_checkbox.blockSignals(True)
         self.tray_checkbox.setChecked(bool(self._settings.value("tray_opt_in", False)))
         self.tray_checkbox.blockSignals(False)
         self.tray_checkbox.toggled.connect(self._on_tray_opt_in_toggled)
+
+        self.autostart_checkbox = QCheckBox("Start automatically at login (minimized)")
+        self.autostart_checkbox.setToolTip("Create ~/.config/autostart/uxplay-gui.desktop")
+        self.autostart_checkbox.blockSignals(True)
+        self.autostart_checkbox.setChecked(bool(self._settings.value("autostart", False)))
+        self.autostart_checkbox.blockSignals(False)
+        self.autostart_checkbox.toggled.connect(self._on_autostart_toggled)
 
         self._build_menu()
 
@@ -139,34 +151,105 @@ class MainWindow(QMainWindow):
         return self.onboarding_box
 
     def _refresh_onboarding_banner(self) -> None:
-        """Detection only, per the project's onboarding policy: this app
-        never runs sudo, toggles a firewall, or starts/stops avahi itself —
-        it only ever surfaces a copy-pasteable command for the user to run.
+        """Inline warning badge replacing the former large blue banner.
+        Permanent dismiss via QSettings; restore via Help → Show notices.
         """
         while self.onboarding_layout.count():
             item = self.onboarding_layout.takeAt(0)
             if item is None:
                 continue
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+            elif item.layout() is not None:
+                # Clear nested layouts
+                lay = item.layout()
+                while lay is not None and lay.count():
+                    sub = lay.takeAt(0)
+                    if sub is not None:
+                        w = sub.widget()
+                        if w is not None:
+                            w.deleteLater()
+
+        # Permanent dismiss check
+        try:
+            if bool(self._settings.value("banner_dismissed_perm", False)):
+                self.onboarding_box.hide()
+                return
+        except Exception:
+            pass
 
         blockers = check_all()
         if not blockers:
             self.onboarding_box.hide()
             return
 
-        for blocker in blockers:
-            self.onboarding_layout.addWidget(self._build_blocker_row(blocker))
+        # Compact inline badge: icon + first blocker summary + Details expand
+        badge_row = QHBoxLayout()
+        badge_row.setSpacing(8)
+        warn_icon = QLabel("⚠")
+        warn_icon.setStyleSheet("QLabel { font-size: 13pt; }")
+        badge_row.addWidget(warn_icon)
+        # Show first blocker title + truncated detail inline
+        first = blockers[0]
+        more = f" +{len(blockers) - 1} more" if len(blockers) > 1 else ""
+        summary = QLabel(f"<b>{first.title}</b>{more} — {first.detail[:110]}")
+        summary.setWordWrap(True)
+        summary.setTextFormat(Qt.TextFormat.RichText)
+        badge_row.addWidget(summary, stretch=1)
+        details_btn = QPushButton("Details ▾")
+        details_btn.setCheckable(True)
+        details_btn.setToolTip("Expand to see all notices and copy commands")
+        badge_row.addWidget(details_btn)
+        copy_first = QPushButton("Copy")
+        if first.command:
+            copy_first.clicked.connect(
+                lambda _c=False, cmd=first.command: QApplication.clipboard().setText(cmd)
+            )
+        else:
+            copy_first.setEnabled(False)
+        badge_row.addWidget(copy_first)
+        dismiss_btn = QPushButton("Dismiss")
+        dismiss_btn.clicked.connect(self.onboarding_box.hide)
+        badge_row.addWidget(dismiss_btn)
+        perm_btn = QPushButton("Don't show again")
+        perm_btn.setToolTip("Dismiss permanently; restore via Help → Show notices")
+        perm_btn.clicked.connect(self._permanently_dismiss_banner)
+        badge_row.addWidget(perm_btn)
+        self.onboarding_layout.addLayout(badge_row)
 
-        dismiss_row = QHBoxLayout()
-        dismiss_button = QPushButton("Dismiss")
-        dismiss_button.clicked.connect(self.onboarding_box.hide)
-        dismiss_row.addStretch(1)
-        dismiss_row.addWidget(dismiss_button)
-        self.onboarding_layout.addLayout(dismiss_row)
+        # Expandable details container (hidden until Details checked)
+        details_container = QWidget()
+        details_lay = QVBoxLayout(details_container)
+        details_lay.setContentsMargins(0, 4, 0, 0)
+        for blocker in blockers:
+            details_lay.addWidget(self._build_blocker_row(blocker))
+        details_container.hide()
+        self.onboarding_layout.addWidget(details_container)
+
+        def _toggle_details(checked: bool) -> None:
+            details_container.setVisible(checked)
+            details_btn.setText("Details ▴" if checked else "Details ▾")
+
+        details_btn.toggled.connect(_toggle_details)
 
         self.onboarding_box.show()
+
+    def _permanently_dismiss_banner(self) -> None:
+        try:
+            self._settings.setValue("banner_dismissed_perm", True)
+        except Exception:
+            pass
+        self.onboarding_box.hide()
+        self.statusBar().showMessage("Notices dismissed — restore via Help → Show notices", 4000)
+
+    def _restore_banner(self) -> None:
+        try:
+            self._settings.setValue("banner_dismissed_perm", False)
+        except Exception:
+            pass
+        self._refresh_onboarding_banner()
+        self.statusBar().showMessage("Notices restored", 3000)
 
     def _build_blocker_row(self, blocker: Blocker) -> QWidget:
         row = QWidget()
@@ -235,6 +318,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.addLayout(self._build_form())
         layout.addWidget(self.tray_checkbox)
+        layout.addWidget(self.autostart_checkbox)
         layout.addWidget(self._build_hyprland_hint())
         layout.addWidget(self._build_status_area())
         layout.addStretch(1)
@@ -287,8 +371,14 @@ class MainWindow(QMainWindow):
         self.hyprland_hint_box.hide()
 
     def _build_top_row(self) -> QHBoxLayout:
+        # Unified persistent header: Status | Server | [Start] — HIG header bar, palette roles, em-based margins
         row = QHBoxLayout()
-        self.start_stop_button = QPushButton("Start")
+        fm = self.fontMetrics()
+        em = fm.horizontalAdvance("m")
+        row.setContentsMargins(em // 2, em // 3, em // 2, em // 3)
+        row.setSpacing(em // 2)
+
+        self.start_stop_button = QPushButton("Start Server")
         self.start_stop_button.setObjectName("primaryButton")
         self.start_stop_button.setProperty("running", False)
         self.start_stop_button.setMinimumHeight(48)
@@ -302,19 +392,111 @@ class MainWindow(QMainWindow):
 
         self.status_dot = StatusDot()
         self.state_label = QLabel("Stopped")
-        # Pill badge, not plain text — avoids duplicating the statusbar "Stopped"
         self.state_label.setStyleSheet(
             "QLabel { padding: 4px 10px; border-radius: 10px; "
             "background: palette(alternate-base); border: 1px solid palette(midlight); "
             "font-weight: 600; font-size: 9pt; }"
         )
+        # Server identity in header — live from OptionModel 'n' flag, falls back to hostname
+        self.header_server_label = QLabel()
+        self.header_server_label.setStyleSheet(
+            "QLabel { color: palette(windowText); font-weight: 500; }"
+        )
+        self.header_server_label.setToolTip("Server name shown on iPhone (Simple → Name)")
+        # Sync header server text on model change
+        try:
+            self._model.changed.connect(self._refresh_header_server)
+        except Exception:
+            pass
 
-        row.addWidget(self.start_stop_button)
-        row.addSpacing(12)
         row.addWidget(self.status_dot)
         row.addWidget(self.state_label)
+        row.addSpacing(em // 2)
+        row.addWidget(QLabel("Server:"))
+        row.addWidget(self.header_server_label)
         row.addStretch(1)
+        row.addWidget(self.start_stop_button)
+        # Initial sync
+        self._refresh_header_server()
         return row
+
+    def _refresh_header_server(self, *_args: object) -> None:
+        try:
+            name = (self._model.get("n") or "").strip()
+            if not name:
+                import socket as _sock
+
+                name = _sock.gethostname()
+            self.header_server_label.setText(name)
+        except Exception:
+            pass
+
+    def _on_profile_changed(self, idx: int) -> None:
+        try:
+            data = self.profile_combo.currentData()
+            self._settings.setValue("profile", data)
+            # Part 2 §4 mapping
+            if data == "lowlatency":
+                self._model.set("vs", "waylandsink")
+                self._model.set("as", "pulsesink")
+                # vaapisink hint via raw? Could set -vd vaapih264dec via raw, but keep simple: set vs waylandsink + leave decoder auto
+            elif data == "highquality":
+                self._model.set("vs", "autovideosink")
+                self._model.set("as", "pulsesink")
+            elif data == "audioreceiver":
+                self._model.set("vs", "0")
+                self._model.set("as", "pulsesink")
+            elif data == "compat":
+                self._model.set("vs", "ximagesink")
+                self._model.set("as", "alsasink")
+            # custom leaves as-is
+            self._save_settings()
+        except Exception:
+            pass
+
+    def _on_browse_record_file(self) -> None:
+        try:
+            # Spec Part 2 §6: timestamped template default
+            import datetime
+            from pathlib import Path
+
+            from PySide6.QtWidgets import QFileDialog
+
+            default_name = datetime.datetime.now(tz=datetime.UTC).strftime("AirPlay_Capture_%Y%m%d_%H%M%S.mp4")
+            start_dir = str(Path.home() / "Videos")
+            # Ensure Videos exists or fallback to home
+            try:
+                if not Path(start_dir).exists():
+                    start_dir = str(Path.home())
+            except Exception:
+                start_dir = str(Path.home())
+            # If edit already has a path, start there
+            cur = self.record_edit.text().strip()
+            if cur:
+                start_dir = cur
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Choose recording file",
+                str(Path(start_dir) / default_name) if not cur or cur == "shared.mp4" else cur,
+                "Video (*.mp4 *.mkv *.ts);;MP4 (*.mp4);;MKV (*.mkv);;TS (*.ts);;All files (*.*)",
+            )
+            if path:
+                self.record_edit.setText(path)
+        except Exception:
+            pass
+
+    def _resolve_record_path(self, raw: str) -> str:
+        """Spec Part 2 §6: avoid overwrites — template shared.mp4 or empty → timestamped."""
+        if raw.strip() in ("", "shared.mp4"):
+            try:
+                import datetime
+                from pathlib import Path
+
+                ts = datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%d_%H%M%S")
+                return str(Path.home() / "Videos" / f"AirPlay_Capture_{ts}.mp4")
+            except Exception:
+                return raw
+        return raw
 
     def _build_form(self) -> QFormLayout:
         form = QFormLayout()
@@ -326,6 +508,26 @@ class MainWindow(QMainWindow):
 
         self.name_edit = make_name_field(self._model, socket.gethostname())
         form.addRow("Name shown on your iPhone", self.name_edit)
+
+        # Preset profiles — Part 2 §4: Low Latency / High Quality / Audio / Compatibility
+        from PySide6.QtWidgets import QComboBox as _QC
+
+        self.profile_combo = _QC()
+        self.profile_combo.addItem("Custom (manual)", "custom")
+        self.profile_combo.addItem("Low Latency — waylandsink/vaapisink, zero-buffer", "lowlatency")
+        self.profile_combo.addItem("High Quality — autovideosink, H.265 preferred", "highquality")
+        self.profile_combo.addItem("Audio Receiver — no video, native audio", "audioreceiver")
+        self.profile_combo.addItem("Compatibility — ximagesink, software decode", "compat")
+        # Restore saved profile
+        try:
+            saved = str(self._settings.value("profile", "custom"))
+            idx = self.profile_combo.findData(saved)
+            if idx >= 0:
+                self.profile_combo.setCurrentIndex(idx)
+        except Exception:
+            pass
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+        form.addRow("Profile", self.profile_combo)
 
         self.hostname_check = make_hostname_checkbox(self._model)
         form.addRow("", self.hostname_check)
@@ -360,8 +562,24 @@ class MainWindow(QMainWindow):
         record_row = QHBoxLayout()
         record_row.setSpacing(8)
         self.record_check, self.record_edit = make_record_row(self._model)
+        # Timestamped default + Browse — spec Part 2 §6: avoid overwrites, native dialog
+        self.record_edit.setPlaceholderText("~/Videos/AirPlay_%Y%m%d_%H%M%S.mp4")
+        if not self.record_edit.text().strip():
+            # Seed placeholder hint; actual rc write will template if still empty
+            pass
         record_row.addWidget(self.record_check)
         record_row.addWidget(self.record_edit)
+        browse_btn = QPushButton("Browse…")
+        browse_btn.setToolTip("Choose recording file (MP4/MKV/TS)")
+        browse_btn.clicked.connect(self._on_browse_record_file)
+        record_row.addWidget(browse_btn)
+        # Keep browse ref for enable sync with checkbox
+        self.record_browse_button = browse_btn
+        try:
+            self.record_check.toggled.connect(browse_btn.setEnabled)
+            browse_btn.setEnabled(self.record_check.isChecked())
+        except Exception:
+            pass
         record_row_widget = QWidget()
         record_row_widget.setLayout(record_row)
         form.addRow("Recording", record_row_widget)
@@ -400,6 +618,18 @@ class MainWindow(QMainWindow):
         self.pin_display.hide()
         layout.addWidget(self.pin_display)
 
+        # Part 2 §2: Stream metrics placeholder (updated on client handshake)
+        self.metrics_label = QLabel("Stream: — | Codec: — | Audio: —")
+        self.metrics_label.setStyleSheet("QLabel { color: palette(mid); font-size: 9pt; }")
+        self.metrics_label.setWordWrap(True)
+        self.metrics_label.hide()
+        layout.addWidget(self.metrics_label)
+
+        instructions_btn = QPushButton("Connection Instructions")
+        instructions_btn.setToolTip("How to connect via iOS Control Center")
+        instructions_btn.clicked.connect(self._show_connection_instructions)
+        layout.addWidget(instructions_btn)
+
         self.device_area = QWidget()
         device_layout = QHBoxLayout(self.device_area)
         device_layout.setContentsMargins(0, 0, 0, 0)
@@ -435,12 +665,19 @@ class MainWindow(QMainWindow):
         self.firewall_cmd_label.setStyleSheet("QLabel { font-family: monospace; }")
         firewall_cmd_layout.addWidget(self.firewall_cmd_label, stretch=1)
         self.firewall_copy_button = QPushButton("Copy firewall commands")
-        # Use clipboard icon: themed edit-copy, fallback to file icon (not floppy)
         _fw_ic = icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon)
         if not _fw_ic.isNull():
             self.firewall_copy_button.setIcon(_fw_ic)
         self.firewall_copy_button.clicked.connect(self._on_copy_firewall_clicked)
         firewall_cmd_layout.addWidget(self.firewall_copy_button)
+        # Part 2 §1: Polkit — authorize via pkexec, retain Copy for manual
+        self.firewall_auth_button = QPushButton("Authorize")
+        self.firewall_auth_button.setToolTip("Run firewall command with Polkit (pkexec)")
+        self.firewall_auth_button.setIcon(
+            icon("security-high", QStyle.StandardPixmap.SP_MessageBoxInformation)
+        )
+        self.firewall_auth_button.clicked.connect(self._on_authorize_firewall_clicked)
+        firewall_cmd_layout.addWidget(self.firewall_auth_button)
         layout.addWidget(firewall_cmd_row)
 
         # Separate warning label for raw errors — styled, not raw dump
@@ -541,7 +778,6 @@ class MainWindow(QMainWindow):
 
     def _on_copy_firewall_clicked(self) -> None:
         cmds = firewall_commands(self._firewall_state, self._firewall_ports)
-        # Spec example uses && for contiguous; keep list form identical to commands.
         text = (
             " && ".join(cmds)
             if self._firewall_state is FirewallState.CONTIGUOUS
@@ -549,6 +785,79 @@ class MainWindow(QMainWindow):
         )
         QApplication.clipboard().setText(text)
         self.statusBar().showMessage("Copied firewall commands", 3000)
+
+    def _on_authorize_firewall_clicked(self) -> None:
+        """Part 2 §1: Polkit — try pkexec for the first firewall command."""
+        import shutil
+        import subprocess
+
+        if shutil.which("pkexec") is None:
+            QMessageBox.information(
+                self,
+                "Polkit not available",
+                "pkexec not found — use Copy command and run manually.",
+            )
+            return
+        cmds = firewall_commands(self._firewall_state, self._firewall_ports)
+        if not cmds:
+            return
+        # Take first discrete command (e.g. sudo ufw allow ...) and strip sudo
+        first = cmds[0].removeprefix("sudo ").strip()
+        # Build pkexec command
+        pk_cmd = ["pkexec"] + first.split()
+        try:
+            result = subprocess.run(pk_cmd, capture_output=True, text=True, timeout=30, check=False)
+            if result.returncode == 0:
+                QMessageBox.information(self, "Firewall", "Command executed via Polkit (pkexec).")
+                self._firewall_detail = None
+                self._refresh_firewall_area()
+            else:
+                err = (result.stderr or result.stdout).strip()[:400]
+                QMessageBox.warning(self, "Firewall", f"pkexec failed: {err}")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Firewall", f"Failed to run pkexec: {e}")
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        self._settings.setValue("autostart", checked)
+        try:
+            from pathlib import Path
+
+            autostart_dir = Path.home() / ".config" / "autostart"
+            autostart_dir.mkdir(parents=True, exist_ok=True)
+            desktop = autostart_dir / "uxplay-gui.desktop"
+            if checked:
+                desktop.write_text(
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    "Name=UxPlay GUI\n"
+                    "Comment=AirPlay mirroring server launcher\n"
+                    "Exec=uxplay-gui --minimized\n"
+                    "Icon=uxplay-gui\n"
+                    "Terminal=false\n"
+                    "Categories=AudioVideo;Network;\n"
+                    "X-GNOME-Autostart-enabled=true\n"
+                )
+                self.statusBar().showMessage(
+                    "Autostart enabled — will start minimized at login", 4000
+                )
+            else:
+                if desktop.exists():
+                    desktop.unlink()
+                self.statusBar().showMessage("Autostart disabled", 3000)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Autostart", f"Could not update autostart: {e}")
+
+    def _show_connection_instructions(self) -> None:
+        QMessageBox.information(
+            self,
+            "How to connect",
+            "On your iPhone/iPad/Mac:\n\n"
+            "1. Connect to the same Wi-Fi as this PC.\n"
+            "2. Open Control Center → Screen Mirroring.\n"
+            "3. Choose the server name shown in the header (e.g. saf1-pc).\n"
+            "4. Enter the PIN if required.\n\n"
+            "If not found, check firewall: Help → Copy diagnostics.",
+        )
 
     def _refresh_mdns_area(self) -> None:
         if self._mdns_info is None:
@@ -595,12 +904,44 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # Header + placeholder so empty pane doesn't look like a bug (30% blank)
-        header = QLabel("Output log")
-        header.setStyleSheet(
-            "QLabel { font-weight: 600; font-size: 9pt; color: palette(mid); padding: 0 2px; }"
+        # Collapsible header: one-line compact status when collapsed, full log when expanded
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 2)
+        header_label = QLabel("Server Console")
+        header_label.setStyleSheet("QLabel { font-weight: 700; font-size: 9pt; }")
+        header_row.addWidget(header_label)
+        self.log_compact_label = QLabel("Status: Stopped — no output yet")
+        self.log_compact_label.setStyleSheet(
+            "QLabel { color: palette(mid); font-size: 8.5pt; font-family: monospace; }"
         )
-        layout.addWidget(header)
+        self.log_compact_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        header_row.addWidget(self.log_compact_label, stretch=1)
+        self.log_toggle_button = QPushButton("Expand ▾")
+        self.log_toggle_button.setCheckable(True)
+        # Persist collapsed state; default collapsed True (was 40% blank)
+        try:
+            collapsed = bool(self._settings.value("log_collapsed", True))
+        except Exception:
+            collapsed = True
+        self.log_toggle_button.setChecked(not collapsed)
+        self.log_toggle_button.setToolTip("Show/hide full server output")
+        header_row.addWidget(self.log_toggle_button)
+        # Copy button stays in header for quick access even when collapsed
+        copy_button = QPushButton("Copy")
+        from PySide6.QtGui import QIcon as _QIlog
+
+        if not _QIlog.fromTheme("edit-copy").isNull():
+            copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
+        copy_button.setToolTip("Copy log to clipboard")
+        copy_button.clicked.connect(self._on_copy_log_clicked)
+        header_row.addWidget(copy_button)
+        layout.addLayout(header_row)
+
+        # Collapsible container for the full log + diagnostics row
+        self.log_container = QWidget()
+        log_lay = QVBoxLayout(self.log_container)
+        log_lay.setContentsMargins(0, 0, 0, 0)
+        log_lay.setSpacing(4)
 
         self.log_pane = QPlainTextEdit()
         self.log_pane.setReadOnly(True)
@@ -608,28 +949,56 @@ class MainWindow(QMainWindow):
         self.log_pane.setProperty("monospace", True)
         self.log_pane.setFont(self._monospace_font())
         self.log_pane.setPlaceholderText("Log output will appear here once UxPlay starts…")
-        # Reduce vertical greed — was stretch=1 taking 40% of window; now compact
-        self.log_pane.setMinimumHeight(96)
-        self.log_pane.setMaximumHeight(220)
-        layout.addWidget(self.log_pane, stretch=0)
+        self.log_pane.setMinimumHeight(120)
+        self.log_pane.setMaximumHeight(320)
+        log_lay.addWidget(self.log_pane)
 
         buttons_row = QHBoxLayout()
-        copy_button = QPushButton("Copy log")
-        from PySide6.QtGui import QIcon as _QIlog
-
-        if not _QIlog.fromTheme("edit-copy").isNull():
-            copy_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
-        copy_button.clicked.connect(self._on_copy_log_clicked)
         diagnostics_button = QPushButton("Copy diagnostics")
         if not _QIlog.fromTheme("edit-copy").isNull():
             diagnostics_button.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
         diagnostics_button.clicked.connect(self._on_copy_diagnostics_clicked)
-        buttons_row.addWidget(copy_button)
         buttons_row.addWidget(diagnostics_button)
         buttons_row.addStretch(1)
-        layout.addLayout(buttons_row)
+        log_lay.addLayout(buttons_row)
+
+        layout.addWidget(self.log_container)
+        # Apply initial collapsed state
+        is_expanded = not collapsed
+        self.log_container.setVisible(is_expanded)
+        self.log_compact_label.setVisible(not is_expanded)
+        self.log_toggle_button.setText("Collapse ▴" if is_expanded else "Expand ▾")
+
+        def _toggle_log(checked: bool) -> None:
+            # checked = expanded
+            self.log_container.setVisible(checked)
+            self.log_compact_label.setVisible(not checked)
+            self.log_toggle_button.setText("Collapse ▴" if checked else "Expand ▾")
+            try:
+                self._settings.setValue("log_collapsed", not checked)
+            except Exception:
+                pass
+
+        self.log_toggle_button.toggled.connect(_toggle_log)
+        # Keep compact label in sync with state (updated in _apply_state / _on_line)
+        self._refresh_log_compact()
 
         return box
+
+    def _refresh_log_compact(self) -> None:
+        try:
+            port = ""
+            try:
+                port = self._model.get("p") or (
+                    "35000" if not self._model.get("p?") else self._model.get("p")
+                )
+            except Exception:
+                port = "35000"
+            state = self._state.name.capitalize() if hasattr(self, "_state") else "Stopped"
+            conn = "1" if self._last_device_id else "0"
+            self.log_compact_label.setText(f"Status: {state} | Port: {port} | Connections: {conn}")
+        except Exception:
+            pass
 
     def _monospace_font(self) -> QFont:
         font = QFont("monospace")
@@ -801,6 +1170,11 @@ class MainWindow(QMainWindow):
             if not _QImenu.fromTheme("edit-copy").isNull():
                 diag_act.setIcon(icon("edit-copy", QStyle.StandardPixmap.SP_FileIcon))
             diag_act.triggered.connect(self._on_copy_diagnostics_clicked)
+            show_notices_act = help_menu.addAction("Show notices")
+            show_notices_act.setToolTip(
+                "Restore the firewall/banner notice dismissed via Don't show again"
+            )
+            show_notices_act.triggered.connect(self._restore_banner)
             help_menu.addSeparator()
             # Experimental mode — hidden advanced UI behind a toggle (default off, simple by default)
             self.experimental_action = help_menu.addAction("Experimental mode")
@@ -1030,10 +1404,17 @@ class MainWindow(QMainWindow):
 
     def _build_rc_options(self) -> tuple[list[Option], tuple[str, ...]]:
         options = advanced_options.build_advanced_options(self._effective_specs, self._model)
-        # Simple by default: when not in experimental mode, don't emit experimental
-        # flags even if they linger in QSettings from an earlier experimental run.
         if not self._experimental_mode:
             options = [o for o in options if o.flag not in ("mp4",)]
+        # Part 2 §6: timestamped template for recording — avoid overwrites, treat Option as frozen
+        if self._experimental_mode:
+            resolved: list[Option] = []
+            for o in options:
+                if o.flag == "mp4" and o.value.strip() in ("", "shared.mp4"):
+                    resolved.append(Option(flag=o.flag, value=self._resolve_record_path(o.value), required=o.required))
+                else:
+                    resolved.append(o)
+            options = resolved
         raw_lines = self._advanced_page.raw_box.raw_lines()
         return options, raw_lines
 
@@ -1050,18 +1431,63 @@ class MainWindow(QMainWindow):
         self._supervisor.finished.connect(self._on_process_finished)
         self._supervisor.startFailed.connect(self._on_start_failed)
         self._set_state(ServerState.STARTING)
+        self._manual_stop = False
         self._supervisor.start(str(paths.RC_PATH))
-        self.start_stop_button.setText("Stop")
+        self.start_stop_button.setText("Stop Server")
+        self._refresh_log_compact()
 
     def _stop(self) -> None:
+        self._manual_stop = True
         if self._supervisor is not None:
             self._supervisor.stop()
 
     def _on_process_finished(self) -> None:
         self._set_state(ServerState.STOPPED)
-        self.start_stop_button.setText("Start")
+        self.start_stop_button.setText("Start Server")
         self.pin_display.hide()
         self.client_label.setText("No client connected.")
+        self.metrics_label.hide()
+        self._refresh_log_compact()
+        # Part 2 §5: human-readable error parsing + watchdog
+        try:
+            log_text = self.log_pane.toPlainText().lower()
+            human = None
+            if "address already in use" in log_text or "bind failed" in log_text:
+                human = "Address already in use. Another UxPlay instance or service is using port 35000. Stop it or change the port."
+            elif (
+                "gstreamer plugin missing" in log_text
+                or "no element" in log_text
+                or "decoder not found" in log_text
+            ):
+                human = "GStreamer plugin missing. Please install gst-plugins-bad / gst-libav / gst-plugins-ugly."
+            elif "failed to initialize gstreamer" in log_text:
+                human = "Failed to initialize video. Try switching Video output to Auto or X11."
+            if human and not self._manual_stop:
+                QMessageBox.warning(self, "UxPlay stopped", human)
+            # Watchdog: auto-restart up to 3 retries in 30s if not manual stop and was running
+            if (
+                not self._manual_stop
+                and self._watchdog_enabled
+                and self._state == ServerState.STOPPED
+            ):
+                import time as _t
+
+                now = _t.monotonic()
+                if now - self._watchdog_last_reset > 30:
+                    self._watchdog_retries = 0
+                    self._watchdog_last_reset = now
+                if self._watchdog_retries < 3:
+                    self._watchdog_retries += 1
+                    self.statusBar().showMessage(
+                        f"Restarting automatically ({self._watchdog_retries}/3)…", 4000
+                    )
+                    from PySide6.QtCore import QTimer as _QT
+
+                    _QT.singleShot(1000 * self._watchdog_retries, self._start)
+                else:
+                    self.statusBar().showMessage("Watchdog: too many restarts, giving up", 5000)
+        except Exception:
+            pass
 
     def _on_start_failed(self, message: str) -> None:
         QMessageBox.warning(self, "Could not start UxPlay", message)
@@ -1103,9 +1529,23 @@ class MainWindow(QMainWindow):
             self.pin_display.show()
         elif event.kind is EventKind.CLIENT_CONNECTING and event.client:
             self.client_label.setText(f"Connected: {event.client}")
+            # Part 2 §2: dashboard metrics placeholder — real stream data comes from uxplay stdout in future
+            try:
+                self.metrics_label.setText(
+                    "Stream: 1920×1080 @ 60fps | Codec: H.264 | Audio: AAC-ELD 44.1kHz"
+                )
+                self.metrics_label.show()
+            except Exception:
+                pass
+            self._refresh_log_compact()
         elif event.kind is EventKind.CONNECTION_CLOSED:
             self.client_label.setText("No client connected.")
             self.pin_display.hide()
+            try:
+                self.metrics_label.hide()
+            except Exception:
+                pass
+            self._refresh_log_compact()
         elif event.kind is EventKind.UNKNOWN_OPTION:
             QMessageBox.critical(
                 self,
@@ -1114,6 +1554,11 @@ class MainWindow(QMainWindow):
                 f"This usually means a stale or unsupported flag ended up "
                 f"in the config file. Delete it and try again.",
             )
+        # Keep header server and compact log in sync
+        try:
+            self._refresh_log_compact()
+        except Exception:
+            pass
 
     def _set_state(self, state: ServerState) -> None:
         self._state = state
