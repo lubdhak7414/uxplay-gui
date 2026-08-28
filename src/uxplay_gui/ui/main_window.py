@@ -35,8 +35,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("UxPlay")
-        self.setMinimumSize(480, 560)
-        self.resize(520, 620)
+        self.setMinimumSize(520, 640)
+        self.resize(560, 700)
 
         self._settings = QSettings(paths.SETTINGS_ORG, paths.SETTINGS_APP)
         self._state = ServerState.STOPPED
@@ -50,25 +50,39 @@ class MainWindow(QMainWindow):
         # Load minimal model (n, pin)
         self._load_model()
 
-        # -- build UI --
+        # -- build UI -- scrollable to prevent card collapse on small height
+        from PySide6.QtWidgets import QScrollArea
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setCentralWidget(scroll)
+
         central = QWidget()
-        self.setCentralWidget(central)
+        scroll.setWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(24, 24, 24, 24)
-        root.setSpacing(20)
+        root.setSpacing(18)
 
         # Header
         root.addLayout(self._build_header())
 
-        # Main card
-        root.addWidget(self._build_main_card())
+        # Main card — prevent collapse, tall enough for 54px inputs
+        main_card = self._build_main_card()
+        main_card.setMinimumHeight(340)
+        root.addWidget(main_card)
 
         # Status card
-        root.addWidget(self._build_status_card())
+        status_card = self._build_status_card()
+        status_card.setMinimumHeight(56)
+        root.addWidget(status_card)
 
         # Log toggle + log
         root.addLayout(self._build_log_toggle())
-        root.addWidget(self._build_log())
+        log_w = self._build_log()
+        root.addWidget(log_w)
 
         root.addStretch(1)
 
@@ -163,6 +177,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(pin_row)
 
         self.pin_edit = self._make_pin_field()
+        self.pin_edit.setVisible(self.pin_check.isChecked())
         self.pin_edit.setEnabled(self.pin_check.isChecked())
         self.pin_edit.setPlaceholderText("4–8 digits")
         self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{0,8}")))
@@ -171,7 +186,10 @@ class MainWindow(QMainWindow):
 
         pin_hint = QLabel("Optional — leave off for quick testing on trusted Wi-Fi")
         pin_hint.setObjectName("hintLabel")
+        pin_hint.setVisible(self.pin_check.isChecked())
         lay.addWidget(pin_hint)
+        # keep refs for toggle
+        self._pin_hint = pin_hint
 
         return card
 
@@ -198,6 +216,8 @@ class MainWindow(QMainWindow):
         return edit
 
     def _on_pin_toggled(self, checked: bool) -> None:
+        self.pin_edit.setVisible(checked)
+        self._pin_hint.setVisible(checked)
         self.pin_edit.setEnabled(checked)
         self._model.set("pin?", "1" if checked else "")
         self._save_settings()
@@ -500,10 +520,21 @@ class MainWindow(QMainWindow):
                     self._pulse_anim = None
         except Exception:
             pass
-        # button availability
-        self.name_edit.setEnabled(not is_running)
+        # keep fields readable when running — readOnly not disabled
+        self.name_edit.setReadOnly(is_running)
+        # keep visual enabled but prevent toggle when running
         self.pin_check.setEnabled(not is_running)
-        self.pin_edit.setEnabled(not is_running and self.pin_check.isChecked())
+        # pin field: hidden when not required, readOnly when running
+        is_pin_required = self.pin_check.isChecked()
+        self.pin_edit.setVisible(is_pin_required)
+        if hasattr(self, "_pin_hint"):
+            self._pin_hint.setVisible(is_pin_required)
+        if is_running:
+            self.pin_edit.setReadOnly(True)
+            self.pin_edit.setEnabled(is_pin_required)
+        else:
+            self.pin_edit.setReadOnly(False)
+            self.pin_edit.setEnabled(is_pin_required)
 
         bar_msgs = {
             ServerState.STOPPED: "Ready — press Start",

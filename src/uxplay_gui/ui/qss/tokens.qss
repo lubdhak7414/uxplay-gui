@@ -1,12 +1,16 @@
-/* tokens — minimal modern. System font, generous whitespace, palette-aware. */
+/* tokens — minimal modern. System font, window light grey for card contrast. */
 * {
     font-family: "Inter", "SF Pro Text", "Cantarell", "Segoe UI", "Noto Sans", sans-serif;
 }
 
 QMainWindow {
-    background: palette(window);
+    background: #F5F5F7;
 }
 
 QWidget {
     /* crisp text */
+}
+
+QScrollArea {
+    background: #F5F5F7;
 }
