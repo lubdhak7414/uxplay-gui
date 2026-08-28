@@ -47,7 +47,7 @@ class MainWindow(QMainWindow):
         self._pulse_anim = None
         self._log_collapsed = bool(self._settings.value("log_collapsed", True))
 
-        # Load minimal model (n, pin)
+        # Load minimal model (n, pin, p)
         self._load_model()
 
         # -- build UI -- scrollable to prevent card collapse on small height
@@ -93,6 +93,14 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._refresh_start_availability()
         self._setup_theme()
+        # auto-show wizard on first run
+        try:
+            if not bool(self._settings.value("wizard_done", False)):
+                from PySide6.QtCore import QTimer
+
+                QTimer.singleShot(600, self._open_wizard)
+        except Exception:
+            pass
 
     # -- header --
     def _build_header(self) -> QHBoxLayout:
@@ -300,6 +308,12 @@ class MainWindow(QMainWindow):
         help_btn.clicked.connect(self._show_help)
         row.addWidget(help_btn)
 
+        port_btn = QPushButton("Change port")
+        port_btn.setObjectName("ghostButton")
+        port_btn.setToolTip("Auto or fixed port for firewall")
+        port_btn.clicked.connect(self._open_wizard)
+        row.addWidget(port_btn)
+
         row.addStretch(1)
 
         diag_btn = QPushButton("Diagnostics")
@@ -308,6 +322,41 @@ class MainWindow(QMainWindow):
         row.addWidget(diag_btn)
 
         return row
+
+    def _open_wizard(self) -> None:
+        try:
+            from uxplay_gui.ui.simple_wizard import SimpleSetupWizard
+
+            wiz = SimpleSetupWizard(self._model, self)
+            # apply QSS to wizard as well
+            from uxplay_gui.ui.qss import apply_qss
+
+            apply_qss(wiz)
+            wiz.exec()
+            self._settings.setValue("wizard_done", True)
+            self._save_settings()
+            # refresh port display if we add one
+            try:
+                self._refresh_port_label()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _refresh_port_label(self) -> None:
+        # optional status detail update — show current port in status card
+        try:
+            is_fixed = self._model.get("p?") == "1"
+            if is_fixed:
+                base = self._model.get("p") or "35000"
+                self.detail_label.setText(f"Port: Fixed {base} · {base}:{int(base)+2}")
+                self.detail_label.show()
+            else:
+                # hide if auto and no client
+                if self._state == ServerState.STOPPED:
+                    self.detail_label.hide()
+        except Exception:
+            pass
 
     def _show_help(self) -> None:
         name = (self._model.get("n") or socket.gethostname()).strip() or socket.gethostname()
@@ -349,6 +398,8 @@ class MainWindow(QMainWindow):
         quit_a.triggered.connect(self.close)
 
         help_m = m.addMenu("&Help")
+        wiz_a = help_m.addAction("Setup wizard…")
+        wiz_a.triggered.connect(self._open_wizard)
         diag_a = help_m.addAction("Diagnostics…")
         diag_a.triggered.connect(self._show_diagnostics)
         about_a = help_m.addAction("About UxPlay GUI")
@@ -365,11 +416,15 @@ class MainWindow(QMainWindow):
         self._model.set("n", str(self._settings.value("n", "")))
         self._model.set("pin", str(self._settings.value("pin", "")))
         self._model.set("pin?", str(self._settings.value("pin?", "")))
+        self._model.set("p", str(self._settings.value("p", "")))
+        self._model.set("p?", str(self._settings.value("p?", "")))
 
     def _save_settings(self) -> None:
         self._settings.setValue("n", self._model.get("n"))
         self._settings.setValue("pin", self._model.get("pin"))
         self._settings.setValue("pin?", self._model.get("pin?"))
+        self._settings.setValue("p", self._model.get("p"))
+        self._settings.setValue("p?", self._model.get("p?"))
 
     def _build_options(self) -> list[Option]:
         opts: list[Option] = []
@@ -380,6 +435,10 @@ class MainWindow(QMainWindow):
             pin = self._model.get("pin").strip()
             if pin:
                 opts.append(Option(flag="pin", value=pin, required=True))
+        if self._model.get("p?") == "1":
+            p = self._model.get("p").strip()
+            if p:
+                opts.append(Option(flag="p", value=p, required=True))
         return opts
 
     def _refresh_start_availability(self) -> None:
