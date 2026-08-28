@@ -184,13 +184,15 @@ QCheckBox:disabled {
     color: #8E8E93;
 }
 
-/* Log monospace */
+/* Log monospace — taller so one line is useful, not a slit */
 QPlainTextEdit#logEdit {
     font-family: "JetBrains Mono", "SF Mono", "Cascadia Code", monospace;
     font-size: 8.5pt;
     border-radius: 12px;
     background: #FFFFFF;
     border: 1px solid #D1D1D6;
+    min-height: 220px;
+    max-height: 320px;
 }
 
 /* Scroll area clean */

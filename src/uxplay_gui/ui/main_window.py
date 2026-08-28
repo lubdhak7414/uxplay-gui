@@ -276,7 +276,9 @@ class MainWindow(QMainWindow):
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
         self.log_edit.setPlaceholderText("Server output will appear here…")
-        self.log_edit.setMaximumHeight(180)
+        # taller so one line is not lost — shows ~10 lines, expands with content
+        self.log_edit.setMinimumHeight(200)
+        self.log_edit.setMaximumHeight(320)
         self.log_edit.setObjectName("logEdit")
         self.log_edit.setProperty("monospace", True)
         self.log_edit.setVisible(not self._log_collapsed)
@@ -448,11 +450,8 @@ class MainWindow(QMainWindow):
                 pass
 
     def _on_output(self, text: str) -> None:
-        # keep log light — 2000 lines cap via append
+        # keep log hidden unless user clicks Show log — never auto-show
         self.log_edit.appendPlainText(text.rstrip())
-        # auto-show log on first output if collapsed
-        if self._log_collapsed and text.strip():
-            self._toggle_log()
         # classifier
         try:
             kind = classify(text)
