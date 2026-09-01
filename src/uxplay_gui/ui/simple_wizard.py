@@ -7,11 +7,13 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -23,6 +25,17 @@ from uxplay_gui import paths
 from uxplay_gui.firewall import State as FWState
 from uxplay_gui.firewall import detect_firewall, firewall_commands, firewall_summary, ports_state
 from uxplay_gui.option_model import OptionModel
+
+
+def _describe_firewall(tool: str, active: object) -> str:
+    """Plain-language firewall detection line — no dev-style `active=unknown` tokens."""
+    if tool == "unknown":
+        return "Could not detect a firewall (checked ufw, firewalld, nft)."
+    if active is True:
+        return f"Detected firewall: {tool} (currently on)."
+    if active is False:
+        return f"Detected firewall: {tool} (currently off)."
+    return f"Detected firewall: {tool} (couldn't confirm if it's on)."
 
 
 class PortDialog(QDialog):
@@ -42,7 +55,9 @@ class PortDialog(QDialog):
         title.setObjectName("fieldLabel")
         lay.addWidget(title)
 
-        hint = QLabel("Auto picks a free port each start. Fixed uses the same port and needs a firewall rule.")
+        hint = QLabel(
+            "Auto picks a free port each start. Fixed uses the same port and needs a firewall rule."
+        )
         hint.setObjectName("hintLabel")
         hint.setWordWrap(True)
         lay.addWidget(hint)
@@ -121,6 +136,13 @@ class SimpleSetupWizard(QWizard):
         self.setButtonText(QWizard.WizardButton.NextButton, "Next")
         self.setButtonText(QWizard.WizardButton.BackButton, "Back")
 
+        # Next/Done are the forward action — give them the same visual weight
+        # as the main window's primary button so they don't read the same as Cancel.
+        for role in (QWizard.WizardButton.NextButton, QWizard.WizardButton.FinishButton):
+            btn = self.button(role)
+            if btn is not None:
+                btn.setObjectName("primaryButton")
+
 
 class IntroPage(QWizardPage):
     def __init__(self) -> None:
@@ -153,11 +175,13 @@ class IntroPage(QWizardPage):
             lab.setTextFormat(Qt.TextFormat.RichText)
             card_lay.addWidget(lab)
 
-        lay.addWidget(card)
         lay.addStretch(1)
+        lay.addWidget(card)
+        lay.addStretch(2)
 
         hint = QLabel("Click Next to check your system.")
         hint.setObjectName("hintLabel")
+        hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         lay.addWidget(hint)
 
 
@@ -165,10 +189,23 @@ class PortFirewallPage(QWizardPage):
     def __init__(self, model: OptionModel) -> None:
         super().__init__()
         self.setTitle("Port & Firewall")
-        self.setSubTitle("Auto port is fine for most. Fix it only if your firewall needs a stable rule.")
+        self.setSubTitle(
+            "Auto port is fine for most. Fix it only if your firewall needs a stable rule."
+        )
         self._model = model
 
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+
+        content = QWidget()
+        scroll.setWidget(content)
+        lay = QVBoxLayout(content)
         lay.setSpacing(16)
         lay.setContentsMargins(16, 16, 16, 16)
 
@@ -270,19 +307,29 @@ class PortFirewallPage(QWizardPage):
                 base = int(self._model.get("p") or "35000")
             except Exception:
                 base = 35000
-            self.port_label.setText(f"Port: Fixed {base} → {base}:{base+2}/tcp+udp")
-            self.port_hint.setText("Fixed port needs a stable firewall rule. Click Change port to go back to Auto.")
+            self.port_label.setText(f"Port: Fixed {base} → {base}:{base + 2}/tcp+udp")
+            self.port_hint.setText(
+                "Fixed port needs a stable firewall rule. Click Change port to go back to Auto."
+            )
         else:
             self.port_label.setText("Port: Automatic — uses free ports (default 35000-35002)")
-            self.port_hint.setText("Auto is recommended. Pick Fixed only if you need a predictable firewall rule.")
+            self.port_hint.setText(
+                "Auto is recommended. Pick Fixed only if you need a predictable firewall rule."
+            )
 
         st, ports = self._current_ports()
         # summary + commands — adapt stale text for simplified
         try:
             raw = firewall_summary(st)
             # Replace old UI hint with wizard's Change port wording
-            raw = raw.replace('Tick "Fixed network port" for exact commands.', "Change to Fixed port for exact range.")
-            raw = raw.replace('Tick "Fixed network port" for exact commands', "Change to Fixed port for exact range")
+            raw = raw.replace(
+                'Tick "Fixed network port" for exact commands.',
+                "Change to Fixed port for exact range.",
+            )
+            raw = raw.replace(
+                'Tick "Fixed network port" for exact commands',
+                "Change to Fixed port for exact range",
+            )
             self.fw_summary.setText(raw)
             cmds = firewall_commands(st, ports)
             self._cmds = cmds
@@ -297,9 +344,13 @@ class PortFirewallPage(QWizardPage):
             info = detect_firewall()
             tool = str(info.get("tool", "unknown"))
             active = info.get("active", "unknown")
-            self.fw_detail.setText(f"Detected: {tool} (active={active}) — commands above always include 5353/udp for mDNS.")
+            self.fw_detail.setText(
+                f"{_describe_firewall(tool, active)} Commands above always include 5353/udp for mDNS."
+            )
         except Exception:
-            self.fw_detail.setText("Firewall detection unavailable — commands above are still valid (ufw).")
+            self.fw_detail.setText(
+                "Firewall detection unavailable — commands above are still valid (ufw)."
+            )
 
     def _rebuild_firewall_rows(self, cmds: list[str]) -> None:
         # clear old rows
@@ -322,7 +373,9 @@ class PortFirewallPage(QWizardPage):
             rl.setSpacing(8)
             lab = QLabel(cmd)
             lab.setObjectName("hintLabel")
-            lab.setStyleSheet("QLabel { font-family: monospace; background: #FFFFFF; border: 1px solid #D1D1D6; border-radius: 8px; padding: 6px 10px; }")
+            lab.setStyleSheet(
+                "QLabel { font-family: monospace; background: #FFFFFF; border: 1px solid #D1D1D6; border-radius: 8px; padding: 6px 10px; }"
+            )
             lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             rl.addWidget(lab, stretch=1)
             btn = QPushButton("Copy")

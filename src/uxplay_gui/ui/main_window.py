@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import signal
 import socket
 
 from PySide6.QtCore import QRegularExpression, QSettings, Qt
 from PySide6.QtGui import QCloseEvent, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -21,11 +24,16 @@ from PySide6.QtWidgets import (
 )
 
 from uxplay_gui import paths
-from uxplay_gui.classifier import ServerState, classify, fold
+from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
 from uxplay_gui.option_model import OptionModel
 from uxplay_gui.rcfile import Option, render, write
-from uxplay_gui.supervisor import Supervisor, find_stdbuf_bin, find_uxplay_bin
+from uxplay_gui.supervisor import (
+    Supervisor,
+    find_stale_uxplay_pid,
+    find_stdbuf_bin,
+    find_uxplay_bin,
+)
 from uxplay_gui.ui.animations import fade_in, pulse_status_dot
 from uxplay_gui.ui.icons import icon
 from uxplay_gui.ui.status_dot import StatusDot
@@ -44,6 +52,7 @@ class MainWindow(QMainWindow):
         self._uxplay_bin = find_uxplay_bin()
         self._stdbuf_bin = find_stdbuf_bin()
         self._model = OptionModel(self)
+        self._client_connected = False
         self._pulse_anim = None
         self._log_collapsed = bool(self._settings.value("log_collapsed", True))
 
@@ -250,7 +259,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(8)
 
-        self.client_label = QLabel("No client connected")
+        self.client_label = QLabel("Not running — press Start")
         self.client_label.setObjectName("statusText")
         try:
             fade_in(self.client_label, 150)
@@ -311,7 +320,7 @@ class MainWindow(QMainWindow):
         port_btn = QPushButton("Change port")
         port_btn.setObjectName("ghostButton")
         port_btn.setToolTip("Auto or fixed port for firewall")
-        port_btn.clicked.connect(self._open_wizard)
+        port_btn.clicked.connect(self._open_port_dialog)
         row.addWidget(port_btn)
 
         row.addStretch(1)
@@ -335,11 +344,22 @@ class MainWindow(QMainWindow):
             wiz.exec()
             self._settings.setValue("wizard_done", True)
             self._save_settings()
-            # refresh port display if we add one
-            try:
+            self._refresh_port_label()
+        except Exception:
+            pass
+
+    def _open_port_dialog(self) -> None:
+        # "Change port" means change port — a direct dialog, not the whole
+        # setup wizard with its unrelated intro checklist.
+        try:
+            from uxplay_gui.ui.qss import apply_qss
+            from uxplay_gui.ui.simple_wizard import PortDialog
+
+            dlg = PortDialog(self._model, self)
+            apply_qss(dlg)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self._save_settings()
                 self._refresh_port_label()
-            except Exception:
-                pass
         except Exception:
             pass
 
@@ -349,7 +369,7 @@ class MainWindow(QMainWindow):
             is_fixed = self._model.get("p?") == "1"
             if is_fixed:
                 base = self._model.get("p") or "35000"
-                self.detail_label.setText(f"Port: Fixed {base} · {base}:{int(base)+2}")
+                self.detail_label.setText(f"Port: Fixed {base} · {base}:{int(base) + 2}")
                 self.detail_label.show()
             else:
                 # hide if auto and no client
@@ -399,7 +419,7 @@ class MainWindow(QMainWindow):
 
         help_m = m.addMenu("&Help")
         wiz_a = help_m.addAction("Setup wizard…")
-        wiz_a.triggered.connect(self._open_wizard)
+        wiz_a.triggered.connect(lambda: self._open_wizard())
         diag_a = help_m.addAction("Diagnostics…")
         diag_a.triggered.connect(self._show_diagnostics)
         about_a = help_m.addAction("About UxPlay GUI")
@@ -447,6 +467,13 @@ class MainWindow(QMainWindow):
         if not ok:
             self.start_btn.setToolTip("uxplay or stdbuf not found — install uxplay and coreutils")
             self.state_label.setText("Missing dependency")
+            # Start looks pressable but does nothing — say why where the eye
+            # actually lands, not only in a tooltip nobody hovers.
+            self.client_label.setText(
+                "Can't start — uxplay or stdbuf not found. Install them and reopen."
+            )
+            self.detail_label.hide()
+            self.statusBar().showMessage("Missing dependency — see message above")
         else:
             self.start_btn.setToolTip("")
 
@@ -471,6 +498,20 @@ class MainWindow(QMainWindow):
         else:
             self._start()
 
+    def _terminate_stale_process(self) -> None:
+        # A GUI killed without a chance to clean up (no PR_SET_PDEATHSIG in
+        # PySide6) leaves `uxplay` running and holding its ports — the most
+        # common cause of a fresh start silently failing to bind.
+        try:
+            pid = find_stale_uxplay_pid()
+            if pid is not None:
+                os.kill(pid, signal.SIGTERM)
+                self.log_edit.appendPlainText(
+                    f"(stopped a leftover uxplay process from a previous session, pid {pid})\n"
+                )
+        except Exception:
+            pass
+
     def _start(self) -> None:
         if not self._uxplay_bin or not self._stdbuf_bin:
             QMessageBox.warning(self, "Missing", "uxplay or stdbuf not found.")
@@ -494,12 +535,14 @@ class MainWindow(QMainWindow):
 
         self._set_state(ServerState.STARTING)
         self.log_edit.clear()
+        self._terminate_stale_process()
         self.log_edit.appendPlainText(f"$ uxplay -rc {rc_path}\n")
 
-        self._supervisor = Supervisor(self._uxplay_bin, self._stdbuf_bin, rc_path)
-        self._supervisor.output.connect(self._on_output)
-        self._supervisor.finished.connect(self._on_finished)
-        self._supervisor.start()
+        self._supervisor = Supervisor(self._uxplay_bin, self._stdbuf_bin, self)
+        self._supervisor.lineReceived.connect(self._on_output)
+        self._supervisor.finished.connect(self._on_process_finished)
+        self._supervisor.startFailed.connect(self._on_start_failed)
+        self._supervisor.start(rc_path)
 
     def _stop(self) -> None:
         self._set_state(ServerState.STOPPING)
@@ -514,32 +557,49 @@ class MainWindow(QMainWindow):
         self.log_edit.appendPlainText(text.rstrip())
         # classifier
         try:
-            kind = classify(text)
-            new_state = fold(self._state, kind)
+            event = classify(text)
+            new_state = fold(self._state, event)
             if new_state != self._state:
                 self._set_state(new_state)
-            # client label
-            if "client connected" in text.lower() or "airplay" in text.lower():
+            # client label — driven by the structured event, not substring
+            # matching on raw text (uxplay's own startup banner contains the
+            # word "AirPlay", which used to false-trigger "connected").
+            if event.kind in (EventKind.CLIENT_CONNECTING, EventKind.REGISTERED_CLIENT):
+                self._client_connected = True
                 self.client_label.setText("Client connected — streaming…")
-                self.detail_label.setText(text.strip()[:160])
-                self.detail_label.show()
-            if kind.name == "DEVICE_ID":
-                # show device id subtly
-                self.detail_label.setText(text.strip()[:180])
-                self.detail_label.show()
+                detail = event.client or event.client_name or event.device_id
+                if detail:
+                    self.detail_label.setText(str(detail)[:180])
+                    self.detail_label.show()
+            elif event.kind == EventKind.CONNECTION_CLOSED and self._state == ServerState.RUNNING:
+                self._client_connected = False
+                self.client_label.setText("Waiting for a device to connect…")
+                self.detail_label.hide()
         except Exception:
             pass
 
-    def _on_finished(self, exit_code: int) -> None:
+    def _on_process_finished(self) -> None:
+        # Supervisor.finished carries no exit code (SPEC S:2.5) — a clean
+        # stop is one *we* requested; anything else exiting on its own is a
+        # crash, even at exit code 0 (e.g. killed by a signal).
+        was_requested = self._state == ServerState.STOPPING
         self._supervisor = None
-        if exit_code == 0:
+        if was_requested:
             self._set_state(ServerState.STOPPED)
             self.statusBar().showMessage("Stopped", 3000)
         else:
             self._set_state(ServerState.FAILED)
-            self.statusBar().showMessage(f"Exited with {exit_code} — see log", 5000)
-        self.client_label.setText("No client connected")
-        self.detail_label.hide()
+            self.statusBar().showMessage("uxplay exited unexpectedly — see log", 5000)
+
+    def _on_start_failed(self, message: str) -> None:
+        self._supervisor = None
+        self._set_state(ServerState.FAILED)
+        self.log_edit.appendPlainText(message)
+        self.statusBar().showMessage("Could not launch uxplay — see log", 5000)
+
+    def _expand_log(self) -> None:
+        if self._log_collapsed:
+            self._toggle_log()
 
     def _set_state(self, state: ServerState) -> None:
         self._state = state
@@ -553,6 +613,24 @@ class MainWindow(QMainWindow):
             ServerState.FAILED: "Failed",
         }
         self.state_label.setText(labels.get(state, state.name))
+
+        if state == ServerState.STOPPED:
+            self._client_connected = False
+            self.client_label.setText("Not running — press Start")
+            self.detail_label.hide()
+        elif state == ServerState.STARTING:
+            self.client_label.setText("Starting…")
+            self.detail_label.hide()
+        elif state == ServerState.RUNNING and not self._client_connected:
+            self.client_label.setText("Waiting for a device to connect…")
+        elif state == ServerState.STOPPING:
+            self.client_label.setText("Stopping…")
+        elif state == ServerState.FAILED:
+            self._client_connected = False
+            self.client_label.setText("Couldn't start — see log below")
+            self.detail_label.hide()
+            self._expand_log()
+
         self.start_btn.setText("Stop" if is_running else "Start")
         self.start_btn.setProperty("running", is_running)
         self.start_btn.style().unpolish(self.start_btn)

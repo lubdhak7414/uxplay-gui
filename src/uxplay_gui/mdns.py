@@ -128,9 +128,15 @@ def detect_mdns() -> dict[str, object]:
     # Decision: avahi wins if any signal says it's active/present
     # (bus name is authoritative when present, systemctl active is also).
     if avahi_active is True or has_avahi_bus:
-        detail = f"avahi-daemon is active ({avahi_detail})"
-        if has_avahi_bus:
-            detail += " — org.freedesktop.Avahi on bus"
+        if avahi_active is True:
+            detail = f"avahi-daemon is active ({avahi_detail})"
+            if has_avahi_bus:
+                detail += " — org.freedesktop.Avahi on bus"
+        else:
+            # Bus name present despite systemctl saying otherwise (e.g.
+            # socket-activated) — don't claim "active" while quoting the
+            # unit's own contradicting status right next to it.
+            detail = f"avahi's D-Bus name is present (systemd unit reports: {avahi_detail})"
         # Suggest firewall opening too, since firewall can block 5353 even with avahi running
         suggestion = "sudo ufw allow 5353/udp  # mDNS 224.0.0.251/ff02::fb UDP 5353"
         # If firewalld is the active firewall, suggest its mdns service instead

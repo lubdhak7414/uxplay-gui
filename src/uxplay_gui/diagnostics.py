@@ -11,6 +11,8 @@ import os
 import platform
 import re
 
+from uxplay_gui.mdns import detect_mdns, mdns_status_text
+
 REDACTED_FLAGS = ("pw", "pin", "m", "allow", "block", "key", "reg")
 
 _REDACT_RES = [re.compile(rf"^(?P<flag>{flag})(\s+.*)?$") for flag in REDACTED_FLAGS]
@@ -44,6 +46,13 @@ def collect_environment() -> dict[str, str]:
     info = {var: os.environ.get(var, "") for var in ENV_VARS}
     info["python_version"] = platform.python_version()
     info["platform"] = platform.platform()
+    # A missing/inactive mDNS responder (avahi-daemon or systemd-resolved) is
+    # one of the most common reasons uxplay fails to advertise or connect —
+    # worth having in every bug report without the user needing to know to ask.
+    try:
+        info["mdns_status"] = mdns_status_text(detect_mdns())
+    except Exception:
+        info["mdns_status"] = "(mDNS detection unavailable)"
     return info
 
 

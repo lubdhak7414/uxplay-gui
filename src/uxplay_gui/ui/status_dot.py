@@ -8,6 +8,7 @@ red/green — uses highlight for running, mid with ring for stopped.
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPainter, QPaintEvent
 from PySide6.QtWidgets import QWidget
 
@@ -60,17 +61,19 @@ class StatusDot(QWidget):
             except Exception:  # noqa: BLE001, S110
                 pass
         elif self._state == ServerState.FAILED:
-            # Failed: reddish, palette-derived but distinct
-            # Use a warmer mix: highlight darker + red tint via Text color
+            # Failed: filled solid + a small "!" mark so it never reads as
+            # "just Stopped" at a glance — shape differs, not only color.
             fill = pal.color(pal.ColorRole.Text)
-            # Tint toward red subtly by blending: use mid+highlight
-            # Fallback: use text with opacity
             painter.setBrush(fill)
             painter.setPen(pal.color(pal.ColorRole.Mid).darker(120))
             painter.drawEllipse(1, 1, 14, 14)
-            painter.setBrush(pal.color(pal.ColorRole.Base))
-            painter.setPen(pal.color(pal.ColorRole.Base))
-            painter.drawEllipse(6, 6, 4, 4)
+            pen = painter.pen()
+            pen.setColor(pal.color(pal.ColorRole.Base))
+            pen.setWidth(2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(8, 4, 8, 9)
+            painter.drawPoint(8, 12)
         else:
             # Stopped / Starting / Stopping — ringed gray, not solid radio
             ring = pal.color(pal.ColorRole.Mid)
