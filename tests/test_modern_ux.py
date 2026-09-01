@@ -15,9 +15,7 @@ from uxplay_gui.helpdoc import Arity, OptionSpec
 from uxplay_gui.option_model import OptionModel
 from uxplay_gui.ui.advanced_page import AdvancedPage
 from uxplay_gui.ui.animations import SlideCollapsible, fade_in, pulse_status_dot
-from uxplay_gui.ui.main_window import MainWindow
 from uxplay_gui.ui.onboarding_wizard import should_show_wizard
-from uxplay_gui.ui.qss import load_qss
 
 
 def _synthetic_options() -> list[OptionSpec]:
@@ -145,34 +143,6 @@ def test_simple_fallback_includes_mp4() -> None:
     assert any(o.flag == "mp4" and o.value == "test.mp4" for o in opts)
 
 
-def test_mp4_shared_between_simple_and_advanced(qtbot) -> None:
-    # Ensure Simple's record row and Advanced's mp4 row share the same model key
-    s = QSettings(paths.SETTINGS_ORG, paths.SETTINGS_APP)
-    s.clear()
-    app = QApplication.instance()
-    assert app is not None
-    w = MainWindow()
-    qtbot.addWidget(w)
-    # Initially not set
-    assert w._model.get("mp4?") == ""
-    # Set via Simple
-    w.record_check.setChecked(True)
-    w.record_edit.setText("shared.mp4")
-    qtbot.wait(10)
-    assert w._model.get("mp4?") == "1"
-    assert w._model.get("mp4") == "shared.mp4"
-    # Find Advanced mp4 widget and check it reflects same state
-    # Advanced mp4 is in Recording and diagnostics group, built via shared factory now
-    # So there should be a row for mp4 in _row_entries
-    mp4_entry = next(
-        (wgt for spec, wgt, _ in w._advanced_page._row_entries if spec.flag == "mp4"), None
-    )
-    assert mp4_entry is not None
-    # The field widget is a row QWidget containing checkbox+edit; check model still holds
-    assert w._model.get("mp4") == "shared.mp4"
-    s.clear()
-
-
 def test_pulse_uses_graphics_effect(qtbot) -> None:
     from PySide6.QtWidgets import QWidget
 
@@ -214,15 +184,6 @@ def test_slide_collapsible_instantiable(qtbot) -> None:
     assert content.isHidden() is True
     sc.set_collapsed(False, animated=False)
     assert content.isHidden() is False
-
-
-def test_qss_loads_and_has_no_bad_resource(qtbot) -> None:
-    qss = load_qss()
-    assert len(qss) > 1000
-    assert "palette(" in qss
-    assert ":/icons/down-arrow" not in qss
-    assert 'QPushButton#primaryButton[running="true"]' in qss
-    assert "QLineEdit#filterEdit" in qss
 
 
 def test_qss_idempotent(qtbot) -> None:

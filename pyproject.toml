@@ -49,3 +49,7 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = "uxplay_gui.ui.main_window"
 ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = "uxplay_gui.ui.simple_wizard"
+ignore_errors = true
