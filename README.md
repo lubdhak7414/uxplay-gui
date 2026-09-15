@@ -4,20 +4,21 @@ Desktop front end for the [UxPlay](https://github.com/FDH2/UxPlay) AirPlay mirro
 
 > **UxPlay upstream** is FDH2/UxPlay (the maintained fork). This GUI is a thin wrapper around the system `uxplay` binary and its GStreamer plugin set.
 
-![Simple page — start/stop, six core options, status, and log](data/screenshots/simple.png)
-*Simple page — the only page most users need. The Advanced page's raw-options box (below) is the documented answer to “please add option X.”*
+![UxPlay GUI — device name, PIN toggle, start/stop, and log; the Setup wizard runs on first launch](data/screenshots/simple.png)
+*One window, one card. Everything UxPlay needs to start is here; a first-run Setup wizard (right) checks your port and firewall once and gets out of the way.*
 
 ---
 
 ## Features
 
-- **Simple page:** server name, PIN, video/audio sink, fixed network port, start/stop, status dot, PIN display, and log pane (2,000-line cap).
-- **Advanced page:** auto-generated from `uxplay -h` — five groups plus **Uncategorized**, where any future option lands with upstream's help text as tooltip on day one, before the group map is updated.
-- **Raw-options box** (bottom of Advanced): verbatim lines appended to the generated config. *This is why the GUI never needs 100% option coverage.*
-- **Allow / Block** buttons appear when UxPlay reports a `deviceID`, writing `allow <id>` / `block <id>` for you.
-- **Three-state firewall helper:** contiguous range → `allow 35000:35002`, non-contiguous bare `-p` → six discrete `allow <n>/tcp+udp` lines, no ports line → generic hint; always appends `5353/udp` for mDNS (`224.0.0.251` / `ff02::fb`).
+- **One-card window:** device name, optional PIN, start/stop, status dot, and a log pane (2,000-line cap).
+- **Setup wizard on first launch:** checks the port and detects your firewall (ufw/firewalld), shows the exact commands, and changes nothing on its own — you copy and run them.
+- **Fixed or auto port**, set from the main window; the firewall commands shown adjust to match.
+- **Three-state firewall helper under the hood:** contiguous range → `allow 35000:35002`, non-contiguous bare `-p` → six discrete `allow <n>/tcp+udp` lines, no ports line → generic hint; always appends `5353/udp` for mDNS (`224.0.0.251` / `ff02::fb`).
 - **mDNS detection:** read-only probe for `avahi-daemon` vs `systemd-resolved`, with a copy-pasteable command.
-- **Session-aware video sink ranking:** `waylandsink` on Wayland, `xvimagesink` on X11, `glimagesink` on an XWayland fallback; probed via `gst-inspect-1.0`.
+- **Diagnostics command** (`uxplay-gui --diagnostics`) for bug reports — see below.
+
+An earlier version of this GUI had a second, auto-generated "Advanced" page mirroring every `uxplay` flag plus a raw-options passthrough box. It worked, but for a one-click AirPlay launcher it was more surface area than the project needed, so it was cut in favor of the single card above — the code is still in `ui/advanced_page.py` and under test, just not wired into the app. If you need a flag beyond device name / PIN / port, run `uxplay` directly; everything the binary supports is available that way.
 
 ---
 
@@ -92,9 +93,9 @@ windowrulev2 = float, class:^(uxplay)$
 
 The GUI never writes to `hyprland.conf` — it only shows the information.
 
-**Decorations:** wlroots compositors do draw decorations via `xdg-decoration`; some minimal setups disable them. The window is built to survive with none (status text is in-window, minimum size `560×520`, shortcuts `Ctrl+W`/`Ctrl+Q`).
+**Decorations:** wlroots compositors do draw decorations via `xdg-decoration`; some minimal setups disable them. The window is built to survive with none (status text is in-window, minimum size `520×640`, shortcuts `Ctrl+W`/`Ctrl+Q`).
 
-**Tray:** there is no tray in the compositor itself. `waybar` with the `tray` module (or `ags`/`eww` equivalents) hosts it. The GUI's tray is strictly opt-in and never the primary surface: `QSystemTrayIcon.isSystemTrayAvailable()` is checked at startup; closing the window quits unless “Keep running in the tray when closed” is ticked, and then `setQuitOnLastWindowClosed(False)` applies. Without a host, the checkbox still appears but does nothing — “restart the app” after starting a bar is documented rather than hot-reloaded.
+**Tray:** the 0.2.0 simplification removed the tray integration along with the Advanced page — closing the window quits the app on every desktop, including Hyprland. The tray code (`ui/tray.py`) is still in the tree but unused.
 
 **HiDPI / fractional scale:** Qt 6 handles it; the icon is a single SVG at `hicolor/scalable/apps` so 125%/150% stays crisp. On XWayland fractional factors blur — that's an XWayland limitation, flagged by the diagnostic above.
 
@@ -173,19 +174,6 @@ The GUI and the GStreamer video window are **two separate Wayland toplevels**. O
 
 ---
 
-## The raw-options box — “please add option X”
-
-At the bottom of the **Advanced** page is a plain text box labelled *Extra options (one per line, no leading dash)*:
-
-![Advanced page — auto-generated groups plus the raw-options box](data/screenshots/advanced.png)
-*Every generated widget is already a thin wrapper around the same rc-file line this box writes by hand. If `-foo` is missing or mis-rendered, add `foo <value>` here — it is appended verbatim after every flag-driven line, via `rcfile.render(..., raw_lines)`, with no validation beyond a warning for a leading `-`, an indented `#`, or an unknown first token.*
-
-This is why the GUI never needs 100% option coverage and why **feature requests for options are a documented non-issue**: adding `-foo` to the group map later is a one-line cosmetic fix, not a functional one. Upstream's option growth is purely additive — zero removals across ten tags (v1.66 → HEAD, 41 → 63 options), with tombstones left when something is removed — so a `dict` that round-trips is unnecessary; the file is a **pure output artifact** regenerated whole from `QSettings` on every save (PLAN §1.6), and `rcfile.read()` is only for the one-shot import of a pre-existing `~/.uxplayrc`.
-
-If you're unsure which flag to paste, run `uxplay -h` — the first line after `Options:` is the flag, and the GUI's tooltip for every other widget is that flag's help text verbatim.
-
----
-
 ## Diagnostics
 
 Run without a window for bug reports (values for `pw`/`pin`/`m`/`allow`/`block`/`key`/`reg` are redacted to `<redacted>` before printing, per PLAN §2.3):
@@ -194,7 +182,7 @@ Run without a window for bug reports (values for `pw`/`pin`/`m`/`allow`/`block`/
 uxplay-gui --diagnostics
 ```
 
-Output includes: UxPlay version and binary found (`uxplay` / `stdbuf`), Qt/PySide version, `XDG_SESSION_TYPE` / `XDG_CURRENT_DESKTOP` / `WAYLAND_DISPLAY` / `DISPLAY` / `QT_QPA_PLATFORM`, `platformName()` (notably `xcb` on a `wayland` session → XWayland fallback), tray availability, probed sink lists, session-aware default sink, and the **redacted** effective rc file.
+Output includes: `XDG_SESSION_TYPE` / `XDG_CURRENT_DESKTOP` / `QT_QPA_PLATFORM` / `QT_QPA_PLATFORMTHEME` / `WAYLAND_DISPLAY` / `DISPLAY`, Python version and platform, mDNS backend status, and the **redacted** effective rc file.
 
 **Always do this first** when something fails:
 
@@ -206,23 +194,14 @@ stdbuf -oL uxplay -vs 0 -as 0
 
 ---
 
-## Options: additive growth by design
-
-UxPlay's option set only grows. Diffing `grep -oP 'arg\s*==\s*"\K-[a-zA-Z0-9]+' UxPlay-upstream/uxplay.cpp | sort -u` across `v1.66 → HEAD` shows **no removals**; when upstream does remove something it leaves a tombstone branch that prints an explanatory `exit(1)` rather than silently changing behaviour. The GUI therefore **parses `uxplay -h` at runtime** instead of hardcoding, and a new option appears automatically under **Uncategorized** with upstream's help text — no update needed. The only per-option data the project maintains is a flag→group dict (~40 entries) and a `TYPE_HINTS` dict for the six Simple-page flags — a new flag's group placement is a cosmetic fix, not a functional one.
-
-The rc-file writer follows PLAN §1.5's contract exactly (byte `' '` only, `#` only at column 0, no unescaping, reject non-ASCII whitespace, `Arity.REQUIRED + value == ""` → omit the line).
-
----
-
 ## Non-goals (declare early, stay out of scope)
 
 - **Firewall/mDNS control** — detection only, copy-paste commands.
 - **Embedded video surface** — UxPlay owns the GStreamer window.
 - **Profiles / cloud sync / import-export beyond the rc file** — the rc file *is* the export format.
-- **Structured editors** for `-hls`, `-vrtp`, `-artp`, `-mp4`, `-vdmp`, `-admp` — free-form pipeline fragments belong in the raw box.
+- **A settings page for every `uxplay` flag** — cut in the 0.2.0 simplification; see the note under Features.
 - **Windows/macOS** — untestable here.
 - **Flatpak** — would need to ship UxPlay + plugins + Avahi/D-Bus; omitted by design.
-- **Feature requests for options** — use the raw box (see above).
 
 Supported platforms are **Arch / Arch-derived on KDE, GNOME, XFCE, Hyprland**. Other distributions/desktops are welcome, best-effort, unprioritized.
 
