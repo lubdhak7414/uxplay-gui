@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.anomalyco.uxplay-gui</id>
+  <id>io.github.lubdhak7414.uxplay-gui</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LGPL-3.0-or-later</project_license>
   <name>UxPlay GUI</name>
@@ -58,21 +58,17 @@
     <keyword>cast</keyword>
     <keyword>uxplay</keyword>
   </keywords>
-  <url type="homepage">https://github.com/anomalyco/uxplay-gui</url>
-  <url type="bugtracker">https://github.com/anomalyco/uxplay-gui/issues</url>
-  <url type="vcs-browser">https://github.com/anomalyco/uxplay-gui</url>
-  <url type="help">https://github.com/anomalyco/uxplay-gui#readme</url>
-  <developer id="io.github.anomalyco">
+  <url type="homepage">https://github.com/lubdhak7414/uxplay-gui</url>
+  <url type="bugtracker">https://github.com/lubdhak7414/uxplay-gui/issues</url>
+  <url type="vcs-browser">https://github.com/lubdhak7414/uxplay-gui</url>
+  <url type="help">https://github.com/lubdhak7414/uxplay-gui#readme</url>
+  <developer id="io.github.lubdhak7414">
     <name>Safwan Usaid Lubdhak</name>
   </developer>
   <screenshots>
     <screenshot type="default">
       <caption>Simple page — start/stop, the six core options, status, and log</caption>
-      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/simple.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Advanced page — groups plus raw-options box (answers “please add option X”)</caption>
-      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/advanced.png</image>
+      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/lubdhak7414/uxplay-gui/main/data/screenshots/simple.png</image>
     </screenshot>
   </screenshots>
   <releases>

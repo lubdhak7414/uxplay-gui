@@ -58,3 +58,21 @@ def test_find_stale_uxplay_pid_ignores_wrong_comm(tmp_path: Path, monkeypatch) -
 def test_find_stale_uxplay_pid_missing_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     assert find_stale_uxplay_pid() is None
+
+
+def test_drain_keeps_multibyte_character_split_across_reads(qtbot, monkeypatch):
+    from PySide6.QtCore import QByteArray
+
+    from uxplay_gui.supervisor import Supervisor
+
+    supervisor = Supervisor("uxplay", "stdbuf")
+    lines: list[str] = []
+    supervisor.lineReceived.connect(lines.append)
+    data = "Sam\u2019s iPhone\n".encode()
+    chunks = iter([data[:4], data[4:]])
+    monkeypatch.setattr(
+        supervisor._proc, "readAllStandardOutput", lambda: QByteArray(next(chunks))
+    )
+    supervisor._drain()
+    supervisor._drain()
+    assert lines == ["Sam\u2019s iPhone"]

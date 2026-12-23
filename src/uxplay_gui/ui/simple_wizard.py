@@ -70,7 +70,8 @@ class PortDialog(QDialog):
         row = QHBoxLayout()
         row.addSpacing(28)
         self.spin = QSpinBox()
-        self.spin.setRange(1024, 65535)
+        # uxplay uses n, n+1 and n+2, all of which must be <= 65535
+        self.spin.setRange(1024, 65533)
         self.spin.setValue(35000)
         self.spin.setMinimumWidth(140)
         # hide the two tiny arrow icons on the right — they clip with the modern pill style
@@ -85,7 +86,7 @@ class PortDialog(QDialog):
         self.fixed_radio.setChecked(is_fixed)
         try:
             v = int(self._model.get("p") or "35000")
-            if 1024 <= v <= 65535:
+            if 1024 <= v <= 65533:
                 self.spin.setValue(v)
         except Exception:
             pass

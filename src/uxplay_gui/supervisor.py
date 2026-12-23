@@ -92,7 +92,7 @@ class Supervisor(QObject):
         self._proc.started.connect(self._on_started)
         self._proc.finished.connect(self._on_finished)
         self._proc.errorOccurred.connect(self._on_error)
-        self._buffer = ""
+        self._buffer = b""
 
     def _on_started(self) -> None:
         write_pidfile(self.pid())
@@ -117,16 +117,17 @@ class Supervisor(QObject):
         return int(self._proc.processId())
 
     def _drain(self) -> None:
-        chunk = bytes(self._proc.readAllStandardOutput().data()).decode("utf-8", errors="replace")
-        self._buffer += chunk
-        while "\n" in self._buffer:
-            line, self._buffer = self._buffer.split("\n", 1)
-            self.lineReceived.emit(line)
+        # Split before decoding: a read can end in the middle of a UTF-8
+        # character (device names such as "Sam’s iPhone").
+        self._buffer += bytes(self._proc.readAllStandardOutput().data())
+        while b"\n" in self._buffer:
+            line, self._buffer = self._buffer.split(b"\n", 1)
+            self.lineReceived.emit(line.decode("utf-8", errors="replace"))
 
     def _on_finished(self) -> None:
         if self._buffer:
-            self.lineReceived.emit(self._buffer)
-            self._buffer = ""
+            self.lineReceived.emit(self._buffer.decode("utf-8", errors="replace"))
+            self._buffer = b""
         remove_pidfile()
         self.finished.emit()
 

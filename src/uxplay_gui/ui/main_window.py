@@ -54,7 +54,7 @@ class MainWindow(QMainWindow):
         self._model = OptionModel(self)
         self._client_connected = False
         self._pulse_anim = None
-        self._log_collapsed = bool(self._settings.value("log_collapsed", True))
+        self._log_collapsed = bool(self._settings.value("log_collapsed", True, type=bool))
 
         # Load minimal model (n, pin, p)
         self._load_model()
@@ -196,8 +196,8 @@ class MainWindow(QMainWindow):
         self.pin_edit = self._make_pin_field()
         self.pin_edit.setVisible(self.pin_check.isChecked())
         self.pin_edit.setEnabled(self.pin_check.isChecked())
-        self.pin_edit.setPlaceholderText("4–8 digits")
-        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{0,8}")))
+        self.pin_edit.setPlaceholderText("4 digits")
+        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{0,4}")))
         self.pin_edit.textChanged.connect(self._on_pin_text_changed)
         lay.addWidget(self.pin_edit)
 
@@ -229,7 +229,7 @@ class MainWindow(QMainWindow):
         edit = QLineEdit()
         edit.setEchoMode(QLineEdit.EchoMode.Password)
         edit.setText(self._model.get("pin", ""))
-        edit.setMaxLength(8)
+        edit.setMaxLength(4)
         return edit
 
     def _on_pin_toggled(self, checked: bool) -> None:
@@ -243,7 +243,7 @@ class MainWindow(QMainWindow):
 
     def _on_pin_text_changed(self, text: str) -> None:
         # keep only digits
-        digits = "".join(c for c in text if c.isdigit())[:8]
+        digits = "".join(c for c in text if c.isdigit())[:4]
         if digits != text:
             self.pin_edit.blockSignals(True)
             self.pin_edit.setText(digits)
@@ -292,6 +292,7 @@ class MainWindow(QMainWindow):
     def _build_log(self) -> QWidget:
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
+        self.log_edit.setMaximumBlockCount(2000)
         self.log_edit.setPlaceholderText("Server output will appear here…")
         # taller so one line is not lost — shows ~10 lines, expands with content
         self.log_edit.setMinimumHeight(200)
@@ -434,7 +435,9 @@ class MainWindow(QMainWindow):
     # -- model I/O --
     def _load_model(self) -> None:
         self._model.set("n", str(self._settings.value("n", "")))
-        self._model.set("pin", str(self._settings.value("pin", "")))
+        # Older versions accepted up to 8 digits, which uxplay cannot use.
+        pin = str(self._settings.value("pin", ""))
+        self._model.set("pin", pin if len(pin) <= 4 else "")
         self._model.set("pin?", str(self._settings.value("pin?", "")))
         self._model.set("p", str(self._settings.value("p", "")))
         self._model.set("p?", str(self._settings.value("p?", "")))
@@ -519,8 +522,11 @@ class MainWindow(QMainWindow):
         # validate PIN if required
         if self._model.get("pin?") == "1":
             pin = self._model.get("pin").strip()
-            if len(pin) < 4 or len(pin) > 8 or not pin.isdigit():
-                QMessageBox.warning(self, "PIN", "PIN must be 4–8 digits or turn off Require PIN.")
+            # uxplay rejects anything but 4 digits, and also rejects 0000
+            if len(pin) != 4 or not pin.isdigit() or pin == "0000":
+                QMessageBox.warning(
+                    self, "PIN", "PIN must be 4 digits (not 0000), or turn off Require PIN."
+                )
                 self.pin_edit.setFocus()
                 return
         self._save_settings()
@@ -559,7 +565,13 @@ class MainWindow(QMainWindow):
         try:
             event = classify(text)
             new_state = fold(self._state, event)
-            if new_state != self._state:
+            # Only _stop() may enter STOPPING: uxplay also prints "Stopping..."
+            # when it gives up on its own, which must end up as FAILED. Lines
+            # drained while we are stopping it must not revive the state either.
+            if (
+                new_state not in (self._state, ServerState.STOPPING)
+                and self._state != ServerState.STOPPING
+            ):
                 self._set_state(new_state)
             # client label — driven by the structured event, not substring
             # matching on raw text (uxplay's own startup banner contains the

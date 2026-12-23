@@ -242,7 +242,7 @@ timeout 5 stdbuf -oL uxplay -vs 0 -as 0
 Building the AUR package locally:
 
 ```bash
-makepkg -si                # builds uxplay-gui-0.1.0-1-any.pkg.tar.zst
+makepkg -si                # builds and installs this checkout
 makepkg --printsrcinfo > .SRCINFO   # AUR submission helper
 namcap PKGBUILD            # when namcap is installed
 namcap uxplay-gui-*.pkg.tar.zst
