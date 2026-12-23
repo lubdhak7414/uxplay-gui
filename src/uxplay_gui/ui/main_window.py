@@ -439,7 +439,9 @@ class MainWindow(QMainWindow):
         pin = str(self._settings.value("pin", ""))
         self._model.set("pin", pin if len(pin) <= 4 else "")
         self._model.set("pin?", str(self._settings.value("pin?", "")))
-        self._model.set("p", str(self._settings.value("p", "")))
+        # Older versions allowed 65534/65535, which uxplay rejects (it needs n+2).
+        port = str(self._settings.value("p", ""))
+        self._model.set("p", "65533" if port in ("65534", "65535") else port)
         self._model.set("p?", str(self._settings.value("p?", "")))
 
     def _save_settings(self) -> None:

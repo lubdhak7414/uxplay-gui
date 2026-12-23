@@ -35,6 +35,11 @@ optdepends=(
 # source=() once there is one.
 source=()
 sha256sums=()
+# makepkg's default $srcdir is $startdir/src, which is this project's source
+# tree: `makepkg -c` or `-C` would delete it. Build somewhere else.
+if [[ ${BUILDDIR:-$startdir} -ef $startdir ]]; then
+  BUILDDIR="$startdir/.makepkg"
+fi
 
 build() {
   cd "$startdir"

@@ -39,6 +39,12 @@ def test_over_long_saved_pin_is_dropped(qtbot, settings):
     assert _window(qtbot)._model.get("pin") == ""
 
 
+def test_out_of_range_saved_port_is_clamped(qtbot, settings):
+    settings.setValue("p", "65535")
+    settings.sync()
+    assert _window(qtbot)._model.get("p") == "65533"
+
+
 def test_uxplay_stopping_by_itself_is_a_failure(qtbot, settings):
     window = _window(qtbot)
     window._set_state(ServerState.RUNNING)
