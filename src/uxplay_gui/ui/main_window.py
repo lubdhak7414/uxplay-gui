@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
-import signal
 import socket
 
-from PySide6.QtCore import QRegularExpression, QSettings, Qt
+from PySide6.QtCore import QRegularExpression, QSettings, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -33,10 +31,14 @@ from uxplay_gui.supervisor import (
     find_stale_uxplay_pid,
     find_stdbuf_bin,
     find_uxplay_bin,
+    terminate_and_wait,
 )
 from uxplay_gui.ui.animations import fade_in, pulse_status_dot
 from uxplay_gui.ui.icons import icon
 from uxplay_gui.ui.status_dot import StatusDot
+
+# Generous: GStreamer can take a while to build its cache on the first start.
+START_TIMEOUT_MS = 60_000
 
 
 class MainWindow(QMainWindow):
@@ -53,6 +55,11 @@ class MainWindow(QMainWindow):
         self._stdbuf_bin = find_stdbuf_bin()
         self._model = OptionModel(self)
         self._client_connected = False
+        self._reached_running = False
+        self._failure: str | None = None
+        self._start_timer = QTimer(self)
+        self._start_timer.setSingleShot(True)
+        self._start_timer.timeout.connect(self._on_start_timeout)
         self._pulse_anim = None
         self._log_collapsed = bool(self._settings.value("log_collapsed", True, type=bool))
 
@@ -105,8 +112,6 @@ class MainWindow(QMainWindow):
         # auto-show wizard on first run
         try:
             if not bool(self._settings.value("wizard_done", False)):
-                from PySide6.QtCore import QTimer
-
                 QTimer.singleShot(600, self._open_wizard)
         except Exception:
             pass
@@ -518,7 +523,7 @@ class MainWindow(QMainWindow):
         try:
             pid = find_stale_uxplay_pid()
             if pid is not None:
-                os.kill(pid, signal.SIGTERM)
+                terminate_and_wait(pid)
                 self.log_edit.appendPlainText(
                     f"(stopped a leftover uxplay process from a previous session, pid {pid})\n"
                 )
@@ -549,6 +554,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Config", f"Could not write rc file: {e}")
             return
 
+        self._failure = None
+        self._reached_running = False
         self._set_state(ServerState.STARTING)
         self.log_edit.clear()
         self._terminate_stale_process()
@@ -559,6 +566,7 @@ class MainWindow(QMainWindow):
         self._supervisor.finished.connect(self._on_process_finished)
         self._supervisor.startFailed.connect(self._on_start_failed)
         self._supervisor.start(rc_path)
+        self._start_timer.start(START_TIMEOUT_MS)
 
     def _stop(self) -> None:
         self._set_state(ServerState.STOPPING)
@@ -573,7 +581,12 @@ class MainWindow(QMainWindow):
         self.log_edit.appendPlainText(text.rstrip())
         # classifier
         try:
+            if self._state == ServerState.FAILED:
+                return
             event = classify(text)
+            if event.kind == EventKind.SOCKET_ERROR and self._state == ServerState.STARTING:
+                self._fail("Couldn't start — the network port is already in use. See log below.")
+                return
             new_state = fold(self._state, event)
             # Only _stop() may enter STOPPING: uxplay also prints "Stopping..."
             # when it gives up on its own, which must end up as FAILED. Lines
@@ -593,7 +606,10 @@ class MainWindow(QMainWindow):
                 if detail:
                     self.detail_label.setText(str(detail)[:180])
                     self.detail_label.show()
-            elif event.kind == EventKind.CONNECTION_CLOSED and self._state == ServerState.RUNNING:
+            elif (
+                event.kind in (EventKind.CONNECTION_CLOSED, EventKind.LOST_CONNECTION)
+                and self._state == ServerState.RUNNING
+            ):
                 self._client_connected = False
                 self.client_label.setText("Waiting for a device to connect…")
                 self.detail_label.hide()
@@ -606,10 +622,14 @@ class MainWindow(QMainWindow):
         # crash, even at exit code 0 (e.g. killed by a signal).
         was_requested = self._state == ServerState.STOPPING
         self._supervisor = None
+        if self._state == ServerState.FAILED:
+            return  # already explained by _fail() or an earlier line
         if was_requested:
             self._set_state(ServerState.STOPPED)
             self.statusBar().showMessage("Stopped", 3000)
         else:
+            if self._reached_running:
+                self._failure = "UxPlay stopped unexpectedly — see log below"
             self._set_state(ServerState.FAILED)
             self.statusBar().showMessage("uxplay exited unexpectedly — see log", 5000)
 
@@ -619,12 +639,28 @@ class MainWindow(QMainWindow):
         self.log_edit.appendPlainText(message)
         self.statusBar().showMessage("Could not launch uxplay — see log", 5000)
 
+    def _fail(self, message: str) -> None:
+        """Give up on a uxplay that is still running, and say why."""
+        self._failure = message
+        self._set_state(ServerState.FAILED)
+        if self._supervisor is not None:
+            # Later, not now: this can be called while its output is being read.
+            QTimer.singleShot(0, self._supervisor.stop)
+
+    def _on_start_timeout(self) -> None:
+        if self._state == ServerState.STARTING:
+            self._fail("Couldn't start — UxPlay was not ready within a minute. See log below.")
+
     def _expand_log(self) -> None:
         if self._log_collapsed:
             self._toggle_log()
 
     def _set_state(self, state: ServerState) -> None:
         self._state = state
+        if state != ServerState.STARTING:
+            self._start_timer.stop()
+        if state == ServerState.RUNNING:
+            self._reached_running = True
         is_running = state in (ServerState.RUNNING, ServerState.STARTING)
         self.status_dot.set_state(state)
         labels = {
@@ -649,7 +685,7 @@ class MainWindow(QMainWindow):
             self.client_label.setText("Stopping…")
         elif state == ServerState.FAILED:
             self._client_connected = False
-            self.client_label.setText("Couldn't start — see log below")
+            self.client_label.setText(self._failure or "Couldn't start — see log below")
             self.detail_label.hide()
             self._expand_log()
 

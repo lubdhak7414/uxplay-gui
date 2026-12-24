@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, Signal
@@ -58,6 +60,28 @@ def find_stale_uxplay_pid() -> int | None:
     if comm != UXPLAY_BIN_NAME:
         return None
     return pid
+
+
+def _wait_until_gone(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            # The state follows the ")" closing the command name; Z has released its ports.
+            if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
+                return True
+        except OSError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def terminate_and_wait(pid: int, timeout: float = TERMINATE_TIMEOUT_MS / 1000) -> None:
+    """Stop *pid* and return once it has exited, using SIGKILL after *timeout*."""
+    os.kill(pid, signal.SIGTERM)
+    if not _wait_until_gone(pid, timeout):
+        os.kill(pid, signal.SIGKILL)
+        _wait_until_gone(pid, 1.0)
 
 
 def write_pidfile(pid: int) -> None:

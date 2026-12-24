@@ -72,6 +72,7 @@ class EventKind(Enum):
     REGISTERED_CLIENT = auto()
     STOPPING = auto()
     UNKNOWN_OPTION = auto()
+    SOCKET_ERROR = auto()
     GENERIC_ERROR = auto()
     GENERIC_WARNING = auto()
     OTHER = auto()
@@ -309,6 +310,10 @@ def classify(line: str) -> Event:
     m = _UNKNOWN_OPTION_RE.search(line)
     if m:
         return Event(EventKind.UNKNOWN_OPTION, line, flag=m.group("flag"))
+
+    # uxplay keeps running after this, but never becomes ready.
+    if "Error initialising socket" in line:
+        return Event(EventKind.SOCKET_ERROR, line)
 
     if "*** ERROR:" in line:
         return Event(EventKind.GENERIC_ERROR, line)
