@@ -1,10 +1,11 @@
-"""QSS loader: palette-aware tokens + components, fail-safe."""
+"""QSS loader: light palette plus tokens + components, fail-safe."""
 
 from __future__ import annotations
 
 from importlib import resources
 from pathlib import Path
 
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -33,6 +34,34 @@ def load_qss() -> str:
         return ""
 
 
+def _light_palette() -> QPalette:
+    """The stylesheet paints light surfaces, so the text colours must be dark to match.
+
+    Without this a dark desktop theme leaves its light text on them.
+    """
+    text = QColor("#1D1D1F")
+    roles = QPalette.ColorRole
+    palette = QPalette()
+    for role, colour in (
+        (roles.Window, QColor("#F5F5F7")),
+        (roles.Base, QColor("#FFFFFF")),
+        (roles.AlternateBase, QColor("#F5F5F7")),
+        (roles.Button, QColor("#FFFFFF")),
+        (roles.ToolTipBase, QColor("#FFFFFF")),
+        (roles.WindowText, text),
+        (roles.Text, text),
+        (roles.ButtonText, text),
+        (roles.ToolTipText, text),
+        (roles.PlaceholderText, QColor("#6B7280")),
+        (roles.Highlight, QColor("#0A84FF")),
+        (roles.HighlightedText, QColor("#FFFFFF")),
+    ):
+        palette.setColor(role, colour)
+    for role in (roles.WindowText, roles.Text, roles.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#8E8E93"))
+    return palette
+
+
 _LAST_APPLIED: str = ""
 
 
@@ -47,6 +76,7 @@ def apply_qss(app: QApplication) -> None:
     if not qss.strip():
         return
     try:
+        app.setPalette(_light_palette())
         existing = app.styleSheet()
         # If we have applied before, remove the previous copy before re-adding
         if _LAST_APPLIED and _LAST_APPLIED in existing:

@@ -51,7 +51,7 @@ All four targets are **verified, not assumed**. The generic branch (any other `X
 
 ### KDE Plasma — zero config
 
-Plasma sets `XDG_CURRENT_DESKTOP=KDE` and ships `KDEPlatformTheme`. Qt picks **Breeze** automatically — `QT_QPA_PLATFORMTHEME` is *unset* on a default Plasma Wayland session yet `QIcon.themeName()` already resolves to `breeze-dark`. Just install and run; light/dark, icon theme, and font follow the system.
+Plasma sets `XDG_CURRENT_DESKTOP=KDE` and ships `KDEPlatformTheme`. Qt picks **Breeze** automatically — `QT_QPA_PLATFORMTHEME` is *unset* on a default Plasma Wayland session yet `QIcon.themeName()` already resolves to `breeze-dark`. Just install and run; the icon theme follows the system. The window itself uses its own light colours, also on a dark desktop.
 
 Never rely on `QT_QPA_PLATFORMTHEME` to detect an active platform theme — test `QIcon.themeName() != ""` *after* constructing `QApplication` (PLAN §1.4).
 
@@ -64,7 +64,7 @@ GNOME typically has no Qt platform theme out of the box, so `QIcon.fromTheme` re
 QT_QPA_PLATFORMTHEME=gtk3 uxplay-gui
 ```
 
-This was measured to deliver themed icons *and* the correct dark/light palette on GNOME, XFCE, and Hyprland without `qt6ct` (PLAN §1.3). Put it in `~/.config/environment.d/99-qt.conf` or your session's autostart if you like it:
+This was measured to deliver themed icons on GNOME, XFCE, and Hyprland without `qt6ct` (PLAN §1.3). Put it in `~/.config/environment.d/99-qt.conf` or your session's autostart if you like it:
 
 ```ini
 # ~/.config/environment.d/99-qt.conf
@@ -73,7 +73,7 @@ QT_QPA_PLATFORMTHEME=gtk3
 
 Alternative: `qt6ct` (`pacman -S qt6ct`, then `QT_QPA_PLATFORMTHEME=qt6ct`) for a configurable style. Don't set both.
 
-Without either, the app still runs — it falls back to `QStyle.standardIcon` and derives dark/light from the `QPalette.Window` luminance — but it will look foreign.
+Without either, the app still runs — it falls back to `QStyle.standardIcon` — but it will look foreign.
 
 ### XFCE
 
@@ -99,7 +99,7 @@ The GUI never writes to `hyprland.conf` — it only shows the information.
 
 **HiDPI / fractional scale:** Qt 6 handles it; the icon is a single SVG at `hicolor/scalable/apps` so 125%/150% stays crisp. On XWayland fractional factors blur — that's an XWayland limitation, flagged by the diagnostic above.
 
-**Dark / light:** KDE/GNOME-with-theme/`qt6ct` feed the palette automatically. When `colorScheme()` is `Unknown`, the status dot derives dark/light from the `QPalette.Window` luminance (`< 128`).
+**Dark / light:** the window has one light colour scheme and does not switch with the desktop.
 
 ---
 
