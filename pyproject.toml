@@ -1,7 +1,7 @@
 [project]
 name = "uxplay-gui"
 version = "0.2.0"
-description = "Add your description here"
+description = "Desktop front end for the UxPlay AirPlay mirroring server"
 readme = "README.md"
 authors = [
     { name = "Safwan Usaid Lubdhak", email = "lubdhak98@gmail.com" }

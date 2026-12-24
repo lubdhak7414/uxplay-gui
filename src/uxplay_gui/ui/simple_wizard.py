@@ -22,8 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from uxplay_gui import paths
-from uxplay_gui.firewall import State as FWState
-from uxplay_gui.firewall import detect_firewall, firewall_commands, firewall_summary, ports_state
+from uxplay_gui.firewall import commands_for, detect_firewall
 from uxplay_gui.option_model import OptionModel
 
 
@@ -56,7 +55,8 @@ class PortDialog(QDialog):
         lay.addWidget(title)
 
         hint = QLabel(
-            "Auto picks a free port each start. Fixed uses the same port and needs a firewall rule."
+            "Auto picks new ports each start, so a firewall cannot be opened for them. "
+            "With a firewall on, use Fixed and add its rule."
         )
         hint.setObjectName("hintLabel")
         hint.setWordWrap(True)
@@ -70,7 +70,8 @@ class PortDialog(QDialog):
         row = QHBoxLayout()
         row.addSpacing(28)
         self.spin = QSpinBox()
-        self.spin.setRange(1024, 65535)
+        # uxplay uses n, n+1 and n+2, all of which must be <= 65535
+        self.spin.setRange(1024, 65533)
         self.spin.setValue(35000)
         self.spin.setMinimumWidth(140)
         # hide the two tiny arrow icons on the right — they clip with the modern pill style
@@ -85,7 +86,7 @@ class PortDialog(QDialog):
         self.fixed_radio.setChecked(is_fixed)
         try:
             v = int(self._model.get("p") or "35000")
-            if 1024 <= v <= 65535:
+            if 1024 <= v <= 65533:
                 self.spin.setValue(v)
         except Exception:
             pass
@@ -165,7 +166,7 @@ class IntroPage(QWizardPage):
         card_lay.addWidget(t)
 
         for txt in [
-            "• <b>Port</b> — Auto (35000-35002) is the default. You can switch to a fixed port.",
+            "• <b>Port</b> — Auto is the default. With a firewall on, switch to a fixed port.",
             "• <b>Firewall</b> — we detect your firewall (ufw / firewalld) and show the exact commands.",
             "• Nothing is changed automatically — you copy and run the commands yourself.",
         ]:
@@ -190,7 +191,7 @@ class PortFirewallPage(QWizardPage):
         super().__init__()
         self.setTitle("Port & Firewall")
         self.setSubTitle(
-            "Auto port is fine for most. Fix it only if your firewall needs a stable rule."
+            "Auto port is fine without a firewall. With one on, use a fixed port."
         )
         self._model = model
 
@@ -261,7 +262,7 @@ class PortFirewallPage(QWizardPage):
         copy_all_row = QHBoxLayout()
         self.copy_btn = QPushButton("Copy all")
         self.copy_btn.setObjectName("ghostButton")
-        self.copy_btn.setToolTip("Copy all 3 lines at once — paste runs each line")
+        self.copy_btn.setToolTip("Copy all lines at once — paste runs each line")
         self.copy_btn.clicked.connect(self._on_copy)
         copy_all_row.addWidget(self.copy_btn)
         copy_all_hint = QLabel("or copy each line separately")
@@ -286,71 +287,36 @@ class PortFirewallPage(QWizardPage):
 
         self._refresh()
 
-    def _current_ports(self) -> tuple[FWState, dict | None]:
-        # derive firewall state from current port model
-        p_fixed = self._model.get("p?") == "1"
-        if not p_fixed:
-            return FWState.NO_PORTS_LINE, None
-        try:
-            base = int(self._model.get("p") or "35000")
-        except Exception:
-            base = 35000
-        # uxplay uses 3 ports base, base+1, base+2
-        ports = {"udp": [base, base + 1, base + 2], "tcp": [base, base + 1, base + 2]}
-        st = ports_state(ports)
-        return st, ports
-
     def _refresh(self, *_a: object) -> None:
-        is_fixed = self._model.get("p?") == "1"
-        if is_fixed:
+        base: int | None = None
+        if self._model.get("p?") == "1":
             try:
                 base = int(self._model.get("p") or "35000")
-            except Exception:
+            except ValueError:
                 base = 35000
             self.port_label.setText(f"Port: Fixed {base} → {base}:{base + 2}/tcp+udp")
             self.port_hint.setText(
                 "Fixed port needs a stable firewall rule. Click Change port to go back to Auto."
             )
+            self.fw_summary.setText("Firewall: copy the commands below to open your fixed port.")
         else:
-            self.port_label.setText("Port: Automatic — uses free ports (default 35000-35002)")
+            self.port_label.setText("Port: Automatic — different ports on each start")
             self.port_hint.setText(
-                "Auto is recommended. Pick Fixed only if you need a predictable firewall rule."
+                "Fine without a firewall. If yours is on, choose Change port and use a fixed one."
+            )
+            self.fw_summary.setText(
+                "Automatic ports cannot be opened in a firewall, so only the discovery rule "
+                "(5353/udp) is shown."
             )
 
-        st, ports = self._current_ports()
-        # summary + commands — adapt stale text for simplified
-        try:
-            raw = firewall_summary(st)
-            # Replace old UI hint with wizard's Change port wording
-            raw = raw.replace(
-                'Tick "Fixed network port" for exact commands.',
-                "Change to Fixed port for exact range.",
-            )
-            raw = raw.replace(
-                'Tick "Fixed network port" for exact commands',
-                "Change to Fixed port for exact range",
-            )
-            self.fw_summary.setText(raw)
-            cmds = firewall_commands(st, ports)
-            self._cmds = cmds
-            self._rebuild_firewall_rows(cmds)
-        except Exception:
-            self.fw_summary.setText("Firewall: could not determine commands.")
-            self._cmds = []
-            self._rebuild_firewall_rows([])
-
-        # detection
         try:
             info = detect_firewall()
-            tool = str(info.get("tool", "unknown"))
-            active = info.get("active", "unknown")
-            self.fw_detail.setText(
-                f"{_describe_firewall(tool, active)} Commands above always include 5353/udp for mDNS."
-            )
         except Exception:
-            self.fw_detail.setText(
-                "Firewall detection unavailable — commands above are still valid (ufw)."
-            )
+            info = {"tool": "unknown", "active": "unknown"}
+        tool = str(info.get("tool", "unknown"))
+        self.fw_detail.setText(_describe_firewall(tool, info.get("active", "unknown")))
+        self._cmds = commands_for(tool, base)
+        self._rebuild_firewall_rows(self._cmds)
 
     def _rebuild_firewall_rows(self, cmds: list[str]) -> None:
         # clear old rows

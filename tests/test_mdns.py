@@ -88,8 +88,10 @@ def test_detect_mdns_systemd_resolved_active() -> None:
 
     with patch("shutil.which", side_effect=which), patch("subprocess.run", side_effect=fake_run):
         info = detect_mdns()
-        assert info["available"] is True
+        # uxplay links Avahi's libdns_sd, so resolved on its own cannot serve it.
+        assert info["available"] is False
         assert info["backend"] == "systemd-resolved"
+        assert "avahi-daemon" in str(info["command_suggestion"])
 
 
 def test_detect_mdns_resolved_bus_only() -> None:

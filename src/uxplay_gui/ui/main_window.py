@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
-import signal
 import socket
 
-from PySide6.QtCore import QRegularExpression, QSettings, Qt
+from PySide6.QtCore import QRegularExpression, QSettings, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -27,16 +25,20 @@ from uxplay_gui import paths
 from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
 from uxplay_gui.option_model import OptionModel
-from uxplay_gui.rcfile import Option, render, write
+from uxplay_gui.rcfile import Option, UnrepresentableValue, render, write
 from uxplay_gui.supervisor import (
     Supervisor,
     find_stale_uxplay_pid,
     find_stdbuf_bin,
     find_uxplay_bin,
+    terminate_and_wait,
 )
 from uxplay_gui.ui.animations import fade_in, pulse_status_dot
 from uxplay_gui.ui.icons import icon
 from uxplay_gui.ui.status_dot import StatusDot
+
+# Generous: GStreamer can take a while to build its cache on the first start.
+START_TIMEOUT_MS = 60_000
 
 
 class MainWindow(QMainWindow):
@@ -53,8 +55,14 @@ class MainWindow(QMainWindow):
         self._stdbuf_bin = find_stdbuf_bin()
         self._model = OptionModel(self)
         self._client_connected = False
+        self._running_port: tuple[str, str] | None = None
+        self._reached_running = False
+        self._failure: str | None = None
+        self._start_timer = QTimer(self)
+        self._start_timer.setSingleShot(True)
+        self._start_timer.timeout.connect(self._on_start_timeout)
         self._pulse_anim = None
-        self._log_collapsed = bool(self._settings.value("log_collapsed", True))
+        self._log_collapsed = bool(self._settings.value("log_collapsed", True, type=bool))
 
         # Load minimal model (n, pin, p)
         self._load_model()
@@ -100,13 +108,12 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready — press Start")
         self._build_menu()
+        self._refresh_port_label()
         self._refresh_start_availability()
         self._setup_theme()
         # auto-show wizard on first run
         try:
             if not bool(self._settings.value("wizard_done", False)):
-                from PySide6.QtCore import QTimer
-
                 QTimer.singleShot(600, self._open_wizard)
         except Exception:
             pass
@@ -196,8 +203,8 @@ class MainWindow(QMainWindow):
         self.pin_edit = self._make_pin_field()
         self.pin_edit.setVisible(self.pin_check.isChecked())
         self.pin_edit.setEnabled(self.pin_check.isChecked())
-        self.pin_edit.setPlaceholderText("4–8 digits")
-        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{0,8}")))
+        self.pin_edit.setPlaceholderText("4 digits")
+        self.pin_edit.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9]{0,4}")))
         self.pin_edit.textChanged.connect(self._on_pin_text_changed)
         lay.addWidget(self.pin_edit)
 
@@ -229,7 +236,7 @@ class MainWindow(QMainWindow):
         edit = QLineEdit()
         edit.setEchoMode(QLineEdit.EchoMode.Password)
         edit.setText(self._model.get("pin", ""))
-        edit.setMaxLength(8)
+        edit.setMaxLength(4)
         return edit
 
     def _on_pin_toggled(self, checked: bool) -> None:
@@ -243,7 +250,7 @@ class MainWindow(QMainWindow):
 
     def _on_pin_text_changed(self, text: str) -> None:
         # keep only digits
-        digits = "".join(c for c in text if c.isdigit())[:8]
+        digits = "".join(c for c in text if c.isdigit())[:4]
         if digits != text:
             self.pin_edit.blockSignals(True)
             self.pin_edit.setText(digits)
@@ -292,6 +299,7 @@ class MainWindow(QMainWindow):
     def _build_log(self) -> QWidget:
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
+        self.log_edit.setMaximumBlockCount(2000)
         self.log_edit.setPlaceholderText("Server output will appear here…")
         # taller so one line is not lost — shows ~10 lines, expands with content
         self.log_edit.setMinimumHeight(200)
@@ -363,32 +371,46 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _port_setting(self) -> tuple[str, str]:
+        fixed = self._model.get("p?") == "1"
+        return ("1", self._model.get("p") or "35000") if fixed else ("", "")
+
     def _refresh_port_label(self) -> None:
-        # optional status detail update — show current port in status card
-        try:
-            is_fixed = self._model.get("p?") == "1"
-            if is_fixed:
-                base = self._model.get("p") or "35000"
-                self.detail_label.setText(f"Port: Fixed {base} · {base}:{int(base) + 2}")
-                self.detail_label.show()
-            else:
-                # hide if auto and no client
-                if self._state == ServerState.STOPPED:
-                    self.detail_label.hide()
-        except Exception:
-            pass
+        # show the chosen port in the status card
+        fixed, base = self._port_setting()
+        running = self._state in (ServerState.STARTING, ServerState.RUNNING)
+        pending = running and self._port_setting() != self._running_port
+        suffix = " — applies after restart" if pending else ""
+        if fixed:
+            last = int(base) + 2
+            self.detail_label.setText(f"Port: Fixed {base} · {base}:{last}{suffix}")
+        elif pending:
+            self.detail_label.setText(f"Port: Automatic{suffix}")
+        else:
+            if not self._client_connected:
+                self.detail_label.hide()
+            return
+        self.detail_label.show()
 
     def _show_help(self) -> None:
         name = (self._model.get("n") or socket.gethostname()).strip() or socket.gethostname()
         pin = self._model.get("pin") if self._model.get("pin?") == "1" else ""
         pin_line = f"\nPIN: {pin}" if pin else ""
+        if self._model.get("p?") == "1":
+            base = int(self._model.get("p") or "35000")
+            firewall = f"check the firewall allows {base}-{base + 2}/tcp+udp and 5353/udp."
+        else:
+            firewall = (
+                "and a firewall is on, choose a fixed port with Change port, "
+                "then allow it and 5353/udp."
+            )
         QMessageBox.information(
             self,
             "How to connect",
             f"1. Connect iPhone/iPad to the same Wi-Fi as this computer.\n"
             f"2. Open Control Center → Screen Mirroring.\n"
             f"3. Choose “{name}”.{pin_line}\n\n"
-            f"If it doesn’t appear, check firewall allows 35000-35002/tcp+udp and 5353/udp.",
+            f"If it doesn’t appear, {firewall}",
         )
 
     def _show_diagnostics(self) -> None:
@@ -434,9 +456,13 @@ class MainWindow(QMainWindow):
     # -- model I/O --
     def _load_model(self) -> None:
         self._model.set("n", str(self._settings.value("n", "")))
-        self._model.set("pin", str(self._settings.value("pin", "")))
+        # Older versions accepted up to 8 digits, which uxplay cannot use.
+        pin = str(self._settings.value("pin", ""))
+        self._model.set("pin", pin if len(pin) <= 4 else "")
         self._model.set("pin?", str(self._settings.value("pin?", "")))
-        self._model.set("p", str(self._settings.value("p", "")))
+        # Older versions allowed 65534/65535, which uxplay rejects (it needs n+2).
+        port = str(self._settings.value("p", ""))
+        self._model.set("p", "65533" if port in ("65534", "65535") else port)
         self._model.set("p?", str(self._settings.value("p?", "")))
 
     def _save_settings(self) -> None:
@@ -448,9 +474,10 @@ class MainWindow(QMainWindow):
 
     def _build_options(self) -> list[Option]:
         opts: list[Option] = []
-        n = self._model.get("n").strip()
-        if n:
-            opts.append(Option(flag="n", value=n, required=True))
+        # -nh: otherwise uxplay appends "@hostname" to the name this window shows.
+        opts.append(Option(flag="nh", value="", required=False))
+        n = self._model.get("n").strip() or socket.gethostname()
+        opts.append(Option(flag="n", value=n, required=True))
         if self._model.get("pin?") == "1":
             pin = self._model.get("pin").strip()
             if pin:
@@ -505,7 +532,7 @@ class MainWindow(QMainWindow):
         try:
             pid = find_stale_uxplay_pid()
             if pid is not None:
-                os.kill(pid, signal.SIGTERM)
+                terminate_and_wait(pid)
                 self.log_edit.appendPlainText(
                     f"(stopped a leftover uxplay process from a previous session, pid {pid})\n"
                 )
@@ -519,20 +546,37 @@ class MainWindow(QMainWindow):
         # validate PIN if required
         if self._model.get("pin?") == "1":
             pin = self._model.get("pin").strip()
-            if len(pin) < 4 or len(pin) > 8 or not pin.isdigit():
-                QMessageBox.warning(self, "PIN", "PIN must be 4–8 digits or turn off Require PIN.")
+            # uxplay rejects anything but 4 digits, and also rejects 0000
+            if len(pin) != 4 or not pin.isdigit() or pin == "0000":
+                QMessageBox.warning(
+                    self, "PIN", "PIN must be 4 digits (not 0000), or turn off Require PIN."
+                )
                 self.pin_edit.setFocus()
                 return
+        if self._model.get("n").strip().startswith("-"):
+            QMessageBox.warning(self, "Device name", "The device name cannot start with “-”.")
+            return
         self._save_settings()
         opts = self._build_options()
         rc_path = str(paths.RC_PATH)
         try:
             paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             write(rc_path, opts, [])
+        except UnrepresentableValue:
+            QMessageBox.warning(
+                self,
+                "Device name",
+                "UxPlay cannot use this device name. Remove tabs or unusual spaces, do not use "
+                "both ' and \", and do not end it with a backslash.",
+            )
+            return
         except Exception as e:
             QMessageBox.warning(self, "Config", f"Could not write rc file: {e}")
             return
 
+        self._failure = None
+        self._reached_running = False
+        self._running_port = self._port_setting()
         self._set_state(ServerState.STARTING)
         self.log_edit.clear()
         self._terminate_stale_process()
@@ -543,6 +587,7 @@ class MainWindow(QMainWindow):
         self._supervisor.finished.connect(self._on_process_finished)
         self._supervisor.startFailed.connect(self._on_start_failed)
         self._supervisor.start(rc_path)
+        self._start_timer.start(START_TIMEOUT_MS)
 
     def _stop(self) -> None:
         self._set_state(ServerState.STOPPING)
@@ -557,9 +602,20 @@ class MainWindow(QMainWindow):
         self.log_edit.appendPlainText(text.rstrip())
         # classifier
         try:
+            if self._state == ServerState.FAILED:
+                return
             event = classify(text)
+            if event.kind == EventKind.SOCKET_ERROR and self._state == ServerState.STARTING:
+                self._fail("Couldn't start — the network port is already in use. See log below.")
+                return
             new_state = fold(self._state, event)
-            if new_state != self._state:
+            # Only _stop() may enter STOPPING: uxplay also prints "Stopping..."
+            # when it gives up on its own, which must end up as FAILED. Lines
+            # drained while we are stopping it must not revive the state either.
+            if (
+                new_state not in (self._state, ServerState.STOPPING)
+                and self._state != ServerState.STOPPING
+            ):
                 self._set_state(new_state)
             # client label — driven by the structured event, not substring
             # matching on raw text (uxplay's own startup banner contains the
@@ -571,10 +627,14 @@ class MainWindow(QMainWindow):
                 if detail:
                     self.detail_label.setText(str(detail)[:180])
                     self.detail_label.show()
-            elif event.kind == EventKind.CONNECTION_CLOSED and self._state == ServerState.RUNNING:
+            elif (
+                event.kind in (EventKind.CONNECTION_CLOSED, EventKind.LOST_CONNECTION)
+                and self._state == ServerState.RUNNING
+            ):
                 self._client_connected = False
                 self.client_label.setText("Waiting for a device to connect…")
                 self.detail_label.hide()
+                self._refresh_port_label()
         except Exception:
             pass
 
@@ -584,10 +644,14 @@ class MainWindow(QMainWindow):
         # crash, even at exit code 0 (e.g. killed by a signal).
         was_requested = self._state == ServerState.STOPPING
         self._supervisor = None
+        if self._state == ServerState.FAILED:
+            return  # already explained by _fail() or an earlier line
         if was_requested:
             self._set_state(ServerState.STOPPED)
             self.statusBar().showMessage("Stopped", 3000)
         else:
+            if self._reached_running:
+                self._failure = "UxPlay stopped unexpectedly — see log below"
             self._set_state(ServerState.FAILED)
             self.statusBar().showMessage("uxplay exited unexpectedly — see log", 5000)
 
@@ -597,12 +661,28 @@ class MainWindow(QMainWindow):
         self.log_edit.appendPlainText(message)
         self.statusBar().showMessage("Could not launch uxplay — see log", 5000)
 
+    def _fail(self, message: str) -> None:
+        """Give up on a uxplay that is still running, and say why."""
+        self._failure = message
+        self._set_state(ServerState.FAILED)
+        if self._supervisor is not None:
+            # Later, not now: this can be called while its output is being read.
+            QTimer.singleShot(0, self._supervisor.stop)
+
+    def _on_start_timeout(self) -> None:
+        if self._state == ServerState.STARTING:
+            self._fail("Couldn't start — UxPlay was not ready within a minute. See log below.")
+
     def _expand_log(self) -> None:
         if self._log_collapsed:
             self._toggle_log()
 
     def _set_state(self, state: ServerState) -> None:
         self._state = state
+        if state != ServerState.STARTING:
+            self._start_timer.stop()
+        if state == ServerState.RUNNING:
+            self._reached_running = True
         is_running = state in (ServerState.RUNNING, ServerState.STARTING)
         self.status_dot.set_state(state)
         labels = {
@@ -627,9 +707,13 @@ class MainWindow(QMainWindow):
             self.client_label.setText("Stopping…")
         elif state == ServerState.FAILED:
             self._client_connected = False
-            self.client_label.setText("Couldn't start — see log below")
+            self.client_label.setText(self._failure or "Couldn't start — see log below")
             self.detail_label.hide()
             self._expand_log()
+
+        idle = (ServerState.STOPPED, ServerState.STARTING, ServerState.RUNNING)
+        if state in idle and not self._client_connected:
+            self._refresh_port_label()
 
         self.start_btn.setText("Stop" if is_running else "Start")
         self.start_btn.setProperty("running", is_running)

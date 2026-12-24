@@ -263,6 +263,27 @@ def firewall_commands(
     return cmds
 
 
+def commands_for(tool: str, base_port: int | None) -> list[str]:
+    """Commands for the detected firewall *tool* and a fixed base port.
+
+    ``base_port=None`` means the automatic port: uxplay picks different ports
+    on every start, so only the mDNS rule can be offered.
+    """
+    ports = None if base_port is None else f"{base_port}-{base_port + 2}"
+    if tool == "firewalld":
+        add = "sudo firewall-cmd --permanent"
+        cmds = [f"{add} --add-port={ports}/{proto}" for proto in ("tcp", "udp") if ports]
+        return [*cmds, f"{add} --add-service=mdns", "sudo firewall-cmd --reload"]
+    if tool == "nft":
+        add = "sudo nft add rule inet filter input"
+        cmds = [f"{add} {proto} dport {ports} accept" for proto in ("tcp", "udp") if ports]
+        return [*cmds, f"{add} udp dport 5353 accept"]
+    if base_port is None:
+        return [MDNS_COMMAND]
+    rng = f"{base_port}:{base_port + 2}"
+    return [f"sudo ufw allow {rng}/tcp", f"sudo ufw allow {rng}/udp", MDNS_COMMAND]
+
+
 def firewall_summary(state: State) -> str:
     """Human-readable summary for the UI status line."""
     if state is State.CONTIGUOUS:
@@ -390,6 +411,7 @@ __all__ = [
     "MDNS_COMMAND",
     "FirewallState",
     "State",
+    "commands_for",
     "detect_firewall",
     "firewall_commands",
     "firewall_summary",

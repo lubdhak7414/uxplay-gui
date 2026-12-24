@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.anomalyco.uxplay-gui</id>
+  <id>io.github.lubdhak7414.uxplay-gui</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LGPL-3.0-or-later</project_license>
   <name>UxPlay GUI</name>
@@ -13,10 +13,8 @@
       form, not a reimplementation of the server.
     </p>
     <p>
-      The GUI parses <code>uxplay -h</code> at runtime so new options appear
-      without code changes, probes <code>gst-inspect-1.0</code> for installed
-      GStreamer sinks and decoders, and derives running state from
-      UxPlay&apos;s stdout (launched via <code>stdbuf -oL</code>).
+      The window covers the device name, an optional PIN and the port. It
+      derives the running state from UxPlay&apos;s output.
     </p>
     <p>Desktop integration:</p>
     <ul>
@@ -26,17 +24,11 @@
       <li><em>Hyprland / wlroots</em> — native Wayland via <code>qt6-wayland</code>; tiling hint for the GStreamer video window is shown in-app with a copyable <code>windowrulev2 = float, class:^(uxplay)$</code> example. No decorations are assumed; the window survives with none.</li>
     </ul>
     <p>
-      Networking is detection-only: the GUI never runs <code>sudo</code>. It
-      shows copy-pasteable firewall commands for the ports actually bound
-      (<code>35000-35002/tcp+udp</code> plus <code>5353/udp</code> for mDNS at
-      <code>224.0.0.251</code>/<code>ff02::fb</code>) and detects whether mDNS
-      is provided by <code>avahi-daemon</code> or <code>systemd-resolved</code>.
-    </p>
-    <p>
-      Unknown or future options are never a blocker: the raw-options box at the
-      bottom of the Advanced page appends verbatim lines to the generated
-      config file. If an option is missing or mis-rendered, paste it there and
-      it works — this is also the documented answer to “please add option X.”
+      Networking is detection-only: the GUI never runs <code>sudo</code>. For a
+      fixed port it shows copy-pasteable firewall commands, including
+      <code>5353/udp</code> for mDNS. The automatic port changes on each start
+      and cannot be opened in a firewall. mDNS needs a running
+      <code>avahi-daemon</code>.
     </p>
   </description>
   <launchable type="desktop-id">uxplay-gui.desktop</launchable>
@@ -58,21 +50,17 @@
     <keyword>cast</keyword>
     <keyword>uxplay</keyword>
   </keywords>
-  <url type="homepage">https://github.com/anomalyco/uxplay-gui</url>
-  <url type="bugtracker">https://github.com/anomalyco/uxplay-gui/issues</url>
-  <url type="vcs-browser">https://github.com/anomalyco/uxplay-gui</url>
-  <url type="help">https://github.com/anomalyco/uxplay-gui#readme</url>
-  <developer id="io.github.anomalyco">
+  <url type="homepage">https://github.com/lubdhak7414/uxplay-gui</url>
+  <url type="bugtracker">https://github.com/lubdhak7414/uxplay-gui/issues</url>
+  <url type="vcs-browser">https://github.com/lubdhak7414/uxplay-gui</url>
+  <url type="help">https://github.com/lubdhak7414/uxplay-gui#readme</url>
+  <developer id="io.github.lubdhak7414">
     <name>Safwan Usaid Lubdhak</name>
   </developer>
   <screenshots>
     <screenshot type="default">
-      <caption>Simple page — start/stop, the six core options, status, and log</caption>
-      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/simple.png</image>
-    </screenshot>
-    <screenshot>
-      <caption>Advanced page — groups plus raw-options box (answers “please add option X”)</caption>
-      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/anomalyco/uxplay-gui/main/data/screenshots/advanced.png</image>
+      <caption>Device name, PIN, start/stop, status, and log</caption>
+      <image type="source" width="1120" height="760">https://raw.githubusercontent.com/lubdhak7414/uxplay-gui/main/data/screenshots/simple.png</image>
     </screenshot>
   </screenshots>
   <releases>

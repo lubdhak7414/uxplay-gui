@@ -1,7 +1,4 @@
 # Maintainer: Safwan Usaid Lubdhak <lubdhak98@gmail.com>
-# Upstream URL is the published repository; before the first public push it
-# is a placeholder that tracks pyproject.toml's project name (uxplay-gui).
-# Update `url` and `source` if the GitHub owner changes.
 pkgname=uxplay-gui
 pkgver=0.2.0
 pkgrel=1
@@ -10,7 +7,7 @@ arch=('any')
 # Pure-Python wheel (hatchling) — arch any is correct, but the wheel
 # installs into /usr/lib/python3.X/site-packages, so a Python minor bump
 # (e.g. 3.14 -> 3.15) is a forced rebuild, not a no-op. See PLAN.md §1.11.
-url="https://github.com/anomalyco/uxplay-gui"
+url="https://github.com/lubdhak7414/uxplay-gui"
 license=('LGPL-3.0-or-later')
 depends=(
   'pyside6'
@@ -31,31 +28,31 @@ optdepends=(
   'gst-plugins-good: additional GStreamer sinks and filters'
   'gst-plugin-gtk4: gtk4paintablesink alternative video sink'
   'gst-plugin-va: VA-API decoder (vaapih264dec) and sink'
-  'avahi: mDNS discovery so iPhone/iPad can find the server (or systemd-resolved with MulticastDNS=yes)'
+  'avahi: mDNS discovery so iPhone/iPad can find the server (avahi-daemon must be running)'
   'qt6ct: theming on GNOME/XFCE/Hyprland (alternative: QT_QPA_PLATFORMTHEME=gtk3, see README)'
 )
-source=("$pkgname-$pkgver.tar.gz::https://github.com/anomalyco/$pkgname/archive/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+# Builds from this checkout. No release is tagged yet; add the tag's tarball to
+# source=() once there is one.
+source=()
+sha256sums=()
+# makepkg's default $srcdir is $startdir/src, which is this project's source
+# tree: `makepkg -c` or `-C` would delete it. Build somewhere else.
+if [[ ${BUILDDIR:-$startdir} -ef $startdir ]]; then
+  BUILDDIR="$startdir/.makepkg"
+fi
 
 build() {
-  if [[ -d "$srcdir/$pkgname-$pkgver" ]]; then
-    cd "$srcdir/$pkgname-$pkgver"
-  else
-    cd "$startdir"
-  fi
+  cd "$startdir"
+  rm -rf dist  # an older wheel would make `installer dist/*.whl` fail
   python -m build --wheel --no-isolation
 }
 
 package() {
-  if [[ -d "$srcdir/$pkgname-$pkgver" ]]; then
-    cd "$srcdir/$pkgname-$pkgver"
-  else
-    cd "$startdir"
-  fi
+  cd "$startdir"
   python -m installer --destdir="$pkgdir" dist/*.whl
   install -Dm644 data/uxplay-gui.desktop "$pkgdir/usr/share/applications/uxplay-gui.desktop"
   install -Dm644 data/uxplay-gui.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/uxplay-gui.svg"
-  install -Dm644 data/uxplay-gui.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.anomalyco.uxplay-gui.metainfo.xml"
+  install -Dm644 data/uxplay-gui.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.lubdhak7414.uxplay-gui.metainfo.xml"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
 }
 # To regenerate .SRCINFO after bumping pkgver/pkgrel:

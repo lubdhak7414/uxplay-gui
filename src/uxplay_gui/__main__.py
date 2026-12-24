@@ -55,13 +55,18 @@ def main() -> int:
 
 
 def _print_diagnostics() -> int:
-    from uxplay_gui.diagnostics import collect_environment, format_diagnostics
+    from uxplay_gui import paths
+    from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
     from uxplay_gui.supervisor import find_stdbuf_bin, find_uxplay_bin
 
     env = collect_environment()
     env["uxplay_bin"] = find_uxplay_bin() or "<not found>"
     env["stdbuf_bin"] = find_stdbuf_bin() or "<not found>"
-    print(format_diagnostics(env, "(rc file not read outside the GUI)"))
+    try:
+        rc_text = redact_rc_text(paths.RC_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        rc_text = "(no readable rc file: it is written when you press Start)"
+    print(format_diagnostics(env, rc_text))
     return 0
 
 

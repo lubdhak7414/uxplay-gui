@@ -8,3 +8,4 @@ __pycache__/
 *.egg-info/
 *.md
 !README.md
+.makepkg/
