@@ -55,6 +55,7 @@ class MainWindow(QMainWindow):
         self._stdbuf_bin = find_stdbuf_bin()
         self._model = OptionModel(self)
         self._client_connected = False
+        self._running_port: tuple[str, str] | None = None
         self._reached_running = False
         self._failure: str | None = None
         self._start_timer = QTimer(self)
@@ -107,6 +108,7 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready — press Start")
         self._build_menu()
+        self._refresh_port_label()
         self._refresh_start_availability()
         self._setup_theme()
         # auto-show wizard on first run
@@ -369,20 +371,26 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _port_setting(self) -> tuple[str, str]:
+        fixed = self._model.get("p?") == "1"
+        return ("1", self._model.get("p") or "35000") if fixed else ("", "")
+
     def _refresh_port_label(self) -> None:
-        # optional status detail update — show current port in status card
-        try:
-            is_fixed = self._model.get("p?") == "1"
-            if is_fixed:
-                base = self._model.get("p") or "35000"
-                self.detail_label.setText(f"Port: Fixed {base} · {base}:{int(base) + 2}")
-                self.detail_label.show()
-            else:
-                # hide if auto and no client
-                if self._state == ServerState.STOPPED:
-                    self.detail_label.hide()
-        except Exception:
-            pass
+        # show the chosen port in the status card
+        fixed, base = self._port_setting()
+        running = self._state in (ServerState.STARTING, ServerState.RUNNING)
+        pending = running and self._port_setting() != self._running_port
+        suffix = " — applies after restart" if pending else ""
+        if fixed:
+            last = int(base) + 2
+            self.detail_label.setText(f"Port: Fixed {base} · {base}:{last}{suffix}")
+        elif pending:
+            self.detail_label.setText(f"Port: Automatic{suffix}")
+        else:
+            if not self._client_connected:
+                self.detail_label.hide()
+            return
+        self.detail_label.show()
 
     def _show_help(self) -> None:
         name = (self._model.get("n") or socket.gethostname()).strip() or socket.gethostname()
@@ -568,6 +576,7 @@ class MainWindow(QMainWindow):
 
         self._failure = None
         self._reached_running = False
+        self._running_port = self._port_setting()
         self._set_state(ServerState.STARTING)
         self.log_edit.clear()
         self._terminate_stale_process()
@@ -625,6 +634,7 @@ class MainWindow(QMainWindow):
                 self._client_connected = False
                 self.client_label.setText("Waiting for a device to connect…")
                 self.detail_label.hide()
+                self._refresh_port_label()
         except Exception:
             pass
 
@@ -700,6 +710,10 @@ class MainWindow(QMainWindow):
             self.client_label.setText(self._failure or "Couldn't start — see log below")
             self.detail_label.hide()
             self._expand_log()
+
+        idle = (ServerState.STOPPED, ServerState.STARTING, ServerState.RUNNING)
+        if state in idle and not self._client_connected:
+            self._refresh_port_label()
 
         self.start_btn.setText("Stop" if is_running else "Start")
         self.start_btn.setProperty("running", is_running)
