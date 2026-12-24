@@ -14,7 +14,7 @@ Desktop front end for the [UxPlay](https://github.com/FDH2/UxPlay) AirPlay mirro
 - **One-card window:** device name, optional PIN, start/stop, status dot, and a log pane (2,000-line cap).
 - **Setup wizard on first launch:** checks the port and detects your firewall (ufw/firewalld), shows the exact commands, and changes nothing on its own — you copy and run them.
 - **Fixed or auto port**, set from the main window; the firewall commands shown adjust to match.
-- **Three-state firewall helper under the hood:** contiguous range → `allow 35000:35002`, non-contiguous bare `-p` → six discrete `allow <n>/tcp+udp` lines, no ports line → generic hint; always appends `5353/udp` for mDNS (`224.0.0.251` / `ff02::fb`).
+- **Firewall commands:** for a fixed port, the rules for ufw, firewalld or nft; for the automatic port, only `5353/udp`, because the other ports change on each start.
 - **mDNS detection:** read-only check that `avahi-daemon` is running, with a copy-pasteable command if not.
 - **Diagnostics command** (`uxplay-gui --diagnostics`) for bug reports — see below.
 
@@ -109,27 +109,15 @@ The GUI **never runs `sudo`, never touches a firewall, never starts/stops a daem
 
 ### Firewall — which ports
 
-UxPlay uses TCP+UDP `35000 35001 35002` by default (`-p 35000`). Bare `-p` means six non-contiguous legacy ports (`UDP 7011 6001 6000 TCP 7100 7000 7001`) — the helper then emits six discrete lines rather than a single range (PLAN §1.1). Always also allow **mDNS 5353/udp** (multicast `224.0.0.251` / `ff02::fb`; without it, the server starts but never appears on the iPhone).
+With the **automatic** port (the default) UxPlay picks different ports on every start, so no firewall rule can cover them. If a firewall is on, choose **Change port**, pick a fixed port, and open that port and the two after it, over TCP and UDP. Always also allow **mDNS 5353/udp** (multicast `224.0.0.251` / `ff02::fb`; without it, the server starts but never appears on the iPhone).
 
-The helper has three states:
-
-| Condition | What the command shows |
-|-----------|------------------------|
-| Ports line parsed, contiguous | exact range from that line |
-| Ports line parsed, non-contiguous (bare `-p`) | six `allow <n>/tcp+udp` lines |
-| No ports line seen (default config) | generic `35000:35002` plus hint: tick **Fixed network port** for exact commands |
+The setup wizard shows the commands for the firewall it detects. For a fixed port of 35000:
 
 **UFW** (most common on Arch):
 
 ```bash
-# contiguous (most users)
 sudo ufw allow 35000:35002/tcp
 sudo ufw allow 35000:35002/udp
-sudo ufw allow 5353/udp
-
-# bare -p (legacy discrete)
-sudo ufw allow 7011/udp; sudo ufw allow 6001/udp; sudo ufw allow 6000/udp
-sudo ufw allow 7100/tcp; sudo ufw allow 7000/tcp; sudo ufw allow 7001/tcp
 sudo ufw allow 5353/udp
 ```
 
@@ -150,7 +138,7 @@ sudo nft add rule inet filter input udp dport 35000-35002 accept
 sudo nft add rule inet filter input udp dport 5353 accept
 ```
 
-If `Initialized server socket(s)` never appears, the firewall is the second thing to check after UxPlay being installed at all — the first “it doesn't work” cause after firewall is still “another UxPlay holds the ports.” Use the Diagnostics check below.
+If `Initialized server socket(s)` never appears, check that no other UxPlay is holding the port. Use the Diagnostics check below.
 
 ### mDNS — Avahi is required
 
@@ -201,7 +189,7 @@ stdbuf -oL uxplay -vs 0 -as 0
 
 Supported platforms are **Arch / Arch-derived on KDE, GNOME, XFCE, Hyprland**. Other distributions/desktops are welcome, best-effort, unprioritized.
 
-Response cadence: issues are read **monthly** (see issue template). This is a side project — the code maintenance is ~10 h/yr *because* the support policy caps the unbounded half.
+Response cadence: issues are read **monthly**. This is a side project — the code maintenance is ~10 h/yr *because* the support policy caps the unbounded half.
 
 ---
 
@@ -210,7 +198,7 @@ Response cadence: issues are read **monthly** (see issue template). This is a si
 Arch's Python is externally managed — all dev deps go through `uv` (`pip install` into the system interpreter will fail):
 
 ```bash
-uv run pytest                                    # full suite (365 tests)
+uv run pytest                                    # full suite
 uv run pytest tests/test_rcfile.py::test_name    # single test
 uv run pytest -m "not integration"               # skip tests needing the uxplay binary
 QT_QPA_PLATFORM=offscreen uv run pytest          # headless, required in CI and used by default here
@@ -256,4 +244,4 @@ LGPL-3.0-or-later. See the source headers and the PKGBUILD's `license` array. Ap
 - Networking, GStreamer plugin availability, iOS behaviour, router/VLAN/WiFi isolation — out of scope, point at the README's Networking section.
 - Only Arch + the four desktops are supported; other reports stay open but unprioritized.
 
-`--diagnostics` output is mandatory in every bug report (the issue template enforces it).
+Please include `--diagnostics` output in every bug report.
