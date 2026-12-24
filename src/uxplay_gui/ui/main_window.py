@@ -25,7 +25,7 @@ from uxplay_gui import paths
 from uxplay_gui.classifier import EventKind, ServerState, classify, fold
 from uxplay_gui.diagnostics import collect_environment, format_diagnostics, redact_rc_text
 from uxplay_gui.option_model import OptionModel
-from uxplay_gui.rcfile import Option, render, write
+from uxplay_gui.rcfile import Option, UnrepresentableValue, render, write
 from uxplay_gui.supervisor import (
     Supervisor,
     find_stale_uxplay_pid,
@@ -466,9 +466,10 @@ class MainWindow(QMainWindow):
 
     def _build_options(self) -> list[Option]:
         opts: list[Option] = []
-        n = self._model.get("n").strip()
-        if n:
-            opts.append(Option(flag="n", value=n, required=True))
+        # -nh: otherwise uxplay appends "@hostname" to the name this window shows.
+        opts.append(Option(flag="nh", value="", required=False))
+        n = self._model.get("n").strip() or socket.gethostname()
+        opts.append(Option(flag="n", value=n, required=True))
         if self._model.get("pin?") == "1":
             pin = self._model.get("pin").strip()
             if pin:
@@ -544,12 +545,23 @@ class MainWindow(QMainWindow):
                 )
                 self.pin_edit.setFocus()
                 return
+        if self._model.get("n").strip().startswith("-"):
+            QMessageBox.warning(self, "Device name", "The device name cannot start with “-”.")
+            return
         self._save_settings()
         opts = self._build_options()
         rc_path = str(paths.RC_PATH)
         try:
             paths.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             write(rc_path, opts, [])
+        except UnrepresentableValue:
+            QMessageBox.warning(
+                self,
+                "Device name",
+                "UxPlay cannot use this device name. Remove tabs or unusual spaces, do not use "
+                "both ' and \", and do not end it with a backslash.",
+            )
+            return
         except Exception as e:
             QMessageBox.warning(self, "Config", f"Could not write rc file: {e}")
             return
