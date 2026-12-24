@@ -28,7 +28,7 @@ optdepends=(
   'gst-plugins-good: additional GStreamer sinks and filters'
   'gst-plugin-gtk4: gtk4paintablesink alternative video sink'
   'gst-plugin-va: VA-API decoder (vaapih264dec) and sink'
-  'avahi: mDNS discovery so iPhone/iPad can find the server (or systemd-resolved with MulticastDNS=yes)'
+  'avahi: mDNS discovery so iPhone/iPad can find the server (avahi-daemon must be running)'
   'qt6ct: theming on GNOME/XFCE/Hyprland (alternative: QT_QPA_PLATFORMTHEME=gtk3, see README)'
 )
 # Builds from this checkout. No release is tagged yet; add the tag's tarball to

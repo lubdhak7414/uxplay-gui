@@ -3,7 +3,7 @@
 No Qt import — pure logic, testable without a display.
 
 mDNS (RFC 6762) uses UDP 5353 to 224.0.0.251 / ff02::fb.  On Linux it is
-typically provided by either:
+typically provided by either of these, but uxplay can only use Avahi:
 
 - Avahi (``avahi-daemon``) — ``org.freedesktop.Avahi`` on the system bus,
   ``systemctl is-active avahi-daemon``.
@@ -56,8 +56,10 @@ def _check_busctl() -> tuple[bool, bool, str]:
             return False, False, "permission denied for busctl"
         return False, False, out or f"busctl exit {result.returncode}"
     out = result.stdout
-    has_avahi = "org.freedesktop.Avahi" in out
-    has_resolved = "org.freedesktop.resolve1" in out
+    # "(activatable)" names could be started on demand; nothing is running behind them.
+    owned = [line for line in out.splitlines() if "(activatable)" not in line]
+    has_avahi = any("org.freedesktop.Avahi" in line for line in owned)
+    has_resolved = any("org.freedesktop.resolve1" in line for line in owned)
     return has_avahi, has_resolved, out[:2000]
 
 
@@ -89,26 +91,6 @@ def _is_active_systemd_unit(unit: str) -> tuple[bool | None, str]:
     return None, out or f"exit {result.returncode}"
 
 
-def _resolvectl_has_mdns() -> tuple[bool | None, str]:
-    if shutil.which("resolvectl") is None:
-        return None, "resolvectl not found"
-    result = _run(["resolvectl", "status"])
-    if result is None:
-        return None, "resolvectl not executable"
-    if result.returncode != 0:
-        return None, (result.stdout + result.stderr).strip()[:500] or f"exit {result.returncode}"
-    low = result.stdout.lower()
-    if "multicastdns" in low or "mdns" in low:
-        # Look for explicit yes/no
-        if "multicastdns=yes" in low or "mdns=yes" in low:
-            return True, "MulticastDNS=yes"
-        if "multicastdns=no" in low or "mdns=no" in low:
-            return False, "MulticastDNS=no"
-        # Mentioned but not explicit -> assume available
-        return True, "mDNS mentioned in resolvectl status"
-    return None, "no mDNS info in resolvectl status"
-
-
 def detect_mdns() -> dict[str, object]:
     """Read-only mDNS detection, degrading to unknown.
 
@@ -121,9 +103,6 @@ def detect_mdns() -> dict[str, object]:
 
     avahi_active, avahi_detail = _is_active_systemd_unit("avahi-daemon")
     resolved_active, resolved_detail = _is_active_systemd_unit("systemd-resolved")
-
-    # resolved mDNS hint via resolvectl (best effort)
-    resolved_mdns, resolvectl_detail = _resolvectl_has_mdns()
 
     # Decision: avahi wins if any signal says it's active/present
     # (bus name is authoritative when present, systemctl active is also).
@@ -150,44 +129,17 @@ def detect_mdns() -> dict[str, object]:
             "command_suggestion": suggestion,
         }
 
-    # systemd-resolved path: active and (bus present or resolvectl says mdns)
-    if resolved_active is True:
-        # If resolved is active, mDNS is generally available via resolved
-        # unless resolvectl explicitly says no.
-        if resolved_mdns is False:
-            # resolved active but mdns disabled per-link
-            return {
-                "available": False,
-                "backend": "systemd-resolved",
-                "detail": "systemd-resolved is active but MulticastDNS is disabled (see resolvectl status)",
-                "command_suggestion": "sudo resolvectl mdns <interface> yes  # then: sudo ufw allow 5353/udp",
-            }
-        detail = f"systemd-resolved is active ({resolved_detail})"
-        if has_resolved_bus:
-            detail += " — org.freedesktop.resolve1 on bus"
-        if resolvectl_detail and "MulticastDNS" in resolvectl_detail:
-            detail += f" — {resolvectl_detail}"
-        # Note the Arch conflict
-        if avahi_active is False:
-            detail += " (avahi-daemon inactive — only one can own UDP 5353 on Arch)"
-        suggestion = (
-            "sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload"
-            "  # or: sudo ufw allow 5353/udp"
-        )
+    # uxplay registers through Avahi's library, so systemd-resolved alone is not enough.
+    if resolved_active is True or (has_resolved_bus and resolved_active is not False):
+        install = "" if shutil.which("avahi-daemon") else "sudo pacman -S avahi && "
         return {
-            "available": True,
+            "available": False,
             "backend": "systemd-resolved",
-            "detail": detail,
-            "command_suggestion": suggestion,
-        }
-
-    # Bus indicates resolved but systemctl says unknown/inactive — still hint
-    if has_resolved_bus and resolved_active is not False:
-        return {
-            "available": True,
-            "backend": "systemd-resolved",
-            "detail": "systemd-resolved bus name present (org.freedesktop.resolve1)",
-            "command_suggestion": "sudo ufw allow 5353/udp  # ensure UDP 5353 to 224.0.0.251 is allowed",
+            "detail": (
+                "avahi-daemon is not running. uxplay registers through Avahi and cannot use "
+                "systemd-resolved's MulticastDNS"
+            ),
+            "command_suggestion": f"{install}sudo systemctl enable --now avahi-daemon",
         }
 
     # Nothing available — suggest avahi
@@ -233,8 +185,6 @@ def mdns_status_text(result: dict[str, object]) -> str:
     if available:
         if backend == "avahi":
             return f"mDNS available via avahi (UDP 5353 to 224.0.0.251/ff02::fb) — {detail}"
-        if backend == "systemd-resolved":
-            return f"mDNS available via systemd-resolved (UDP 5353) — {detail}"
         return f"mDNS available via {backend} — {detail}"
     # Not available
     base = f"mDNS not available ({backend}) — {detail}".strip()

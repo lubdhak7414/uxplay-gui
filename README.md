@@ -15,7 +15,7 @@ Desktop front end for the [UxPlay](https://github.com/FDH2/UxPlay) AirPlay mirro
 - **Setup wizard on first launch:** checks the port and detects your firewall (ufw/firewalld), shows the exact commands, and changes nothing on its own — you copy and run them.
 - **Fixed or auto port**, set from the main window; the firewall commands shown adjust to match.
 - **Three-state firewall helper under the hood:** contiguous range → `allow 35000:35002`, non-contiguous bare `-p` → six discrete `allow <n>/tcp+udp` lines, no ports line → generic hint; always appends `5353/udp` for mDNS (`224.0.0.251` / `ff02::fb`).
-- **mDNS detection:** read-only probe for `avahi-daemon` vs `systemd-resolved`, with a copy-pasteable command.
+- **mDNS detection:** read-only check that `avahi-daemon` is running, with a copy-pasteable command if not.
 - **Diagnostics command** (`uxplay-gui --diagnostics`) for bug reports — see below.
 
 An earlier version of this GUI had a second, auto-generated "Advanced" page mirroring every `uxplay` flag plus a raw-options passthrough box. It worked, but for a one-click AirPlay launcher it was more surface area than the project needed, so it was cut in favor of the single card above — the code is still in `ui/advanced_page.py` and under test, just not wired into the app. If you need a flag beyond device name / PIN / port, run `uxplay` directly; everything the binary supports is available that way.
@@ -38,7 +38,7 @@ Optional but useful:
 - `gst-plugins-base-libs` — `xvimagesink` / `ximagesink` (X11)
 - `gst-plugins-bad-libs` — `waylandsink` (native Wayland; default on Wayland)
 - `gst-plugins-good`, `gst-plugin-gtk4`, `gst-plugin-va` — extra sinks, `gtk4paintablesink`, VA-API
-- `avahi` (or `systemd-resolved` with `MulticastDNS=yes`) — mDNS so iPhone finds the server
+- `avahi` with `avahi-daemon` running — mDNS so iPhone finds the server (`systemd-resolved` cannot be used by UxPlay)
 - Theming on GNOME/XFCE/Hyprland — see next section
 
 Python ≥ 3.14 (per `pyproject.toml`). Arch's Python is externally managed — use `uv` (see Build).
@@ -152,21 +152,17 @@ sudo nft add rule inet filter input udp dport 5353 accept
 
 If `Initialized server socket(s)` never appears, the firewall is the second thing to check after UxPlay being installed at all — the first “it doesn't work” cause after firewall is still “another UxPlay holds the ports.” Use the Diagnostics check below.
 
-### mDNS — Avahi vs systemd-resolved
+### mDNS — Avahi is required
 
-On Arch only **one** of these can own UDP 5353.
-
-- **Avahi** (`avahi-daemon`): `busctl --system list | grep org.freedesktop.Avahi` or `systemctl is-active avahi-daemon`.
-- **systemd-resolved**: `org.freedesktop.resolve1` on the bus, `systemctl is-active systemd-resolved`, and per-link `MulticastDNS=yes` (`resolvectl status`).
+UxPlay registers itself through Avahi's library, so `avahi-daemon` must be running. `systemd-resolved` with `MulticastDNS=yes` is not a substitute.
 
 ```bash
-# Avahi (recommended for UxPlay)
 sudo pacman -S avahi
 sudo systemctl enable --now avahi-daemon
 sudo ufw allow 5353/udp   # firewalld: --add-service=mdns
 ```
 
-If both are enabled, disable one. The GUI's mDNS line reports which backend is active and degrades to `unknown` when `busctl`/`systemctl` are absent.
+Check with `systemctl is-active avahi-daemon`. The GUI's mDNS line reports it as unavailable when only `systemd-resolved` is running.
 
 ### “Where did my video window go” (Wayland)
 
