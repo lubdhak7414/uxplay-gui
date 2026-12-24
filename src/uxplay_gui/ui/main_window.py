@@ -383,13 +383,21 @@ class MainWindow(QMainWindow):
         name = (self._model.get("n") or socket.gethostname()).strip() or socket.gethostname()
         pin = self._model.get("pin") if self._model.get("pin?") == "1" else ""
         pin_line = f"\nPIN: {pin}" if pin else ""
+        if self._model.get("p?") == "1":
+            base = int(self._model.get("p") or "35000")
+            firewall = f"check the firewall allows {base}-{base + 2}/tcp+udp and 5353/udp."
+        else:
+            firewall = (
+                "and a firewall is on, choose a fixed port with Change port, "
+                "then allow it and 5353/udp."
+            )
         QMessageBox.information(
             self,
             "How to connect",
             f"1. Connect iPhone/iPad to the same Wi-Fi as this computer.\n"
             f"2. Open Control Center → Screen Mirroring.\n"
             f"3. Choose “{name}”.{pin_line}\n\n"
-            f"If it doesn’t appear, check firewall allows 35000-35002/tcp+udp and 5353/udp.",
+            f"If it doesn’t appear, {firewall}",
         )
 
     def _show_diagnostics(self) -> None:
